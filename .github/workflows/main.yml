@@ -1,0 +1,25 @@
+name: Build NumWorks NWA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install ARM GCC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi make
+      - name: Build .nwa
+        run: make build
+      - name: Upload .nwa
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-numworks-nwa
+          path: target/*.nwa
