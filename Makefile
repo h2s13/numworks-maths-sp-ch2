@@ -11,7 +11,8 @@ src = $(addprefix src/,\
   main.c \
 )
 
-CFLAGS = $(shell $(NWLINK) eadk-cflags)
+CFLAGS = -mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard
+CFLAGS += -Isrc
 CFLAGS += -Os -Wall -Wextra -std=c99
 CFLAGS += -ggdb
 LDFLAGS = -Wl,--relocatable
