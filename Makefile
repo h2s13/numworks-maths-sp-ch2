@@ -14,7 +14,7 @@ src = $(addprefix src/,\
 
 CFLAGS = -mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard
 CFLAGS += -Isrc
-CFLAGS += -Os -Wall -Wextra -std=c99 -fno-builtin
+CFLAGS += -Os -Wall -Wextra -std=c99 -fno-builtin -fno-jump-tables -fno-reorder-functions
 LDFLAGS = -Wl,--relocatable -nostartfiles --specs=nano.specs -lm -lc -lgcc
 
 .PHONY: build

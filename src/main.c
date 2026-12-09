@@ -1,6 +1,6 @@
 /*
  * ============================================================================
- *  EXP MASTER v4 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
+ *  EXP MASTER v5 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
  *  Application native C (EADK) pour NumWorks N0120
  *  - Moteur de rendu mathematique custom (exposants, fractions, limites,
  *    symboles infini/fleches/quantificateurs, tableaux de variations, courbes)
@@ -420,7 +420,9 @@ static void draw_line(int x0, int y0, int x1, int y1, eadk_color_t col) {
   int dy = y1 - y0; if (dy > 0) dy = -dy;
   int sy = y0 < y1 ? 1 : -1;
   int err = dx + dy;
-  while (1) {
+  int max_steps = dx - dy + 2;
+  if (max_steps > 600) max_steps = 600;
+  while (max_steps-- > 0) {
     draw_px(x0, y0, col);
     if (x0 == x1 && y0 == y1) break;
     int e2 = 2 * err;
@@ -531,7 +533,7 @@ static int draw_math_sym(int x, int y, char code, eadk_color_t fg) {
         0x000, 0x000, 0x000, 0x000, 0x000
       };
       (void)bmp;
-      static const char *inf_art[7] = {
+      static const char inf_art[7][12] = {
         " .##...##. ",
         ".#..#.#..#.",
         "#....#....#",
@@ -647,6 +649,7 @@ static int measure_micro(const char *s, int len) {
 
 /* Mesure la largeur en pixels d'une chaine mini-LaTeX */
 static int measure_math(const char *s) {
+  if (!s) return 0;
   int w = 0;
   for (int i = 0; s[i]; ) {
     if (s[i] == '\\' && s[i + 1]) {
@@ -669,6 +672,7 @@ static int measure_math(const char *s) {
 
 /* Rendu complet d'une chaine mini-LaTeX (texte + UTF-8 + symboles + ^{sup} + _{sub}) */
 static int draw_math(int x, int y, const char *s, eadk_color_t fg, eadk_color_t bg) {
+  if (!s) return 0;
   int cx = x;
   char chunk[80];
   int clen = 0;
@@ -797,7 +801,7 @@ static void wait_key_release(void) {
  * ============================================================================ */
 
 typedef struct {
-  const char *label;
+  char label[36];
   char val[16];
   double def_val;
 } NumField;
@@ -857,11 +861,11 @@ static bool handle_num_input(eadk_keyboard_state_t p, char *buf, int maxlen) {
   return false;
 }
 
-typedef void (*FormPreviewFn)(const NumField *fields, char *out, int maxlen);
+static void render_preview_by_id(int prev_id, const NumField *fields, char *out, int maxlen);
 
 /* Formulaire generique avec apercu en direct de la formule */
 static bool run_form_ex(const char *title, const char *formula_preview,
-                        FormPreviewFn preview_fn,
+                        int prev_id,
                         NumField *fields, int nfields, const char *btn_label) {
   int sel = 0;
   bool redraw = true;
@@ -872,8 +876,8 @@ static bool run_form_ex(const char *title, const char *formula_preview,
       /* Bandeau formule en direct */
       char live_buf[128];
       const char *shown = formula_preview;
-      if (preview_fn) {
-        preview_fn(fields, live_buf, sizeof(live_buf));
+      if (prev_id > 0) {
+        render_preview_by_id(prev_id, fields, live_buf, sizeof(live_buf));
         shown = live_buf;
       }
       draw_box(8, 29, SCR_W - 16, 22, COL_CARD, COL_VIOLET);
@@ -930,7 +934,7 @@ static bool run_form_ex(const char *title, const char *formula_preview,
 
 static bool run_form(const char *title, const char *formula_preview,
                      NumField *fields, int nfields, const char *btn_label) {
-  return run_form_ex(title, formula_preview, NULL, fields, nfields, btn_label);
+  return run_form_ex(title, formula_preview, 0, fields, nfields, btn_label);
 }
 
 /* ============================================================================
@@ -1052,16 +1056,16 @@ static void draw_var_table(const VarTableData *vt, const char *expr_title) {
   }
 }
 
-typedef double (*EvalFn)(double x, const double *p);
+static double eval_fam_by_id(int fam_id, double x, const double *p);
 
-static void draw_function_graph(EvalFn fn, const double *params, const VarTableData *vt,
+static void draw_function_graph(int fam_id, const double *params, const VarTableData *vt,
                                 const char *expr_title, double zoom) {
   int gx = 10, gy = 30, gw = 300, gh = 178;
   draw_box(gx, gy, gw, gh, COL_DARK_BTN, COL_BORDER);
 
   /* Fenetre auto centree sur x0 si extremum, sinon 0 */
   double cx = vt->has_root ? vt->x0 : 0.0;
-  double cy = vt->has_root ? fn(vt->x0, params) : fn(0.0, params);
+  double cy = vt->has_root ? eval_fam_by_id(fam_id, vt->x0, params) : eval_fam_by_id(fam_id, 0.0, params);
   if (cy > 20.0 || cy < -20.0) cy = 0.0;
 
   double half_x = 4.5 * zoom;
@@ -1105,7 +1109,7 @@ static void draw_function_graph(EvalFn fn, const double *params, const VarTableD
   int prev_y = -999;
   for (int px = 1; px < gw - 1; px++) {
     double x = xmin + ((double)px / (double)gw) * (xmax - xmin);
-    double y = fn(x, params);
+    double y = eval_fam_by_id(fam_id, x, params);
     if (y > ymax + 20.0 || y < ymin - 20.0) { prev_y = -999; continue; }
     int py = gy + gh - (int)((y - ymin) / (ymax - ymin) * (double)gh);
     if (py >= gy + 2 && py <= gy + gh - 2) {
@@ -1121,7 +1125,7 @@ static void draw_function_graph(EvalFn fn, const double *params, const VarTableD
   /* Point extremum */
   if (vt->has_root) {
     int ex = gx + (int)((vt->x0 - xmin) / (xmax - xmin) * (double)gw);
-    double eyv = fn(vt->x0, params);
+    double eyv = eval_fam_by_id(fam_id, vt->x0, params);
     int ey = gy + gh - (int)((eyv - ymin) / (ymax - ymin) * (double)gh);
     if (ex > gx + 4 && ex < gx + gw - 4 && ey > gy + 4 && ey < gy + gh - 4) {
       draw_rect(ex - 3, ey - 3, 7, 7, COL_GREEN);
@@ -1157,6 +1161,14 @@ static double eval_fam5(double x, const double *p) {
   return (p[0] * e + p[1]) / den;
 }
 
+static double eval_fam_by_id(int fam_id, double x, const double *p) {
+  if (fam_id == 1) return eval_fam1(x, p);
+  if (fam_id == 2) return eval_fam2(x, p);
+  if (fam_id == 3) return eval_fam3(x, p);
+  if (fam_id == 4) return eval_fam4(x, p);
+  return eval_fam5(x, p);
+}
+
 typedef struct {
   char title[128];
   char p1[10][128]; /* Page 1: Etape 1 (Derivee) + Etape 2 (Signe) */
@@ -1166,7 +1178,7 @@ typedef struct {
   int  n2;
   eadk_color_t c2[10];
   VarTableData vt;
-  EvalFn eval;
+  int fam_id;
   double params[6];
 } StudyResult;
 
@@ -1207,7 +1219,7 @@ static void show_study_pages(const StudyResult *sr) {
         draw_var_table(&sr->vt, sr->title);
         draw_footer("[</>] Page 4: Courbe   [BACK] Modifier");
       } else {
-        draw_function_graph(sr->eval, sr->params, &sr->vt, sr->title, zoom);
+        draw_function_graph(sr->fam_id, sr->params, &sr->vt, sr->title, zoom);
         draw_footer("[</>] Pages  [+/-] Zoom  [OK] Reset zoom  [BACK]");
       }
       redraw = false;
@@ -1294,6 +1306,16 @@ static void prev_simp(const NumField *f, char *out, int ml) {
   else m_snprintf(out, (size_t)ml, "Apercu: (%s)/e^{%s}", num, e3);
 }
 
+static void render_preview_by_id(int prev_id, const NumField *fields, char *out, int maxlen) {
+  if (prev_id == 1) prev_fam1(fields, out, maxlen);
+  else if (prev_id == 2) prev_fam2(fields, out, maxlen);
+  else if (prev_id == 3) prev_fam3(fields, out, maxlen);
+  else if (prev_id == 4) prev_fam4(fields, out, maxlen);
+  else if (prev_id == 5) prev_fam5(fields, out, maxlen);
+  else if (prev_id == 6) prev_simp(fields, out, maxlen);
+  else out[0] = '\0';
+}
+
 /* Famille 1 : f(x) = a*e^{kx} + bx + c */
 static void solve_fam1(void) {
   NumField f[4] = {
@@ -1303,13 +1325,13 @@ static void solve_fam1(void) {
     { "c (constante)", "0", 0 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("FAMILLE 1 : a e^{kx}+bx+c", "", prev_fam1, f, 4, "ETUDIER f(x)")) return;
+    if (!run_form_ex("FAMILLE 1 : a e^{kx}+bx+c", "", 1, f, 4, "ETUDIER f(x)")) return;
     double a = parse_num(f[0].val, 0), k = parse_num(f[1].val, 1);
     double b = parse_num(f[2].val, 0), c = parse_num(f[3].val, 0);
 
-    StudyResult sr;
+    static StudyResult sr;
     m_zero(&sr, sizeof(sr));
-    sr.eval = eval_fam1;
+    sr.fam_id = 1;
     sr.params[0] = a; sr.params[1] = k; sr.params[2] = b; sr.params[3] = c;
 
     char ea[28], lin[24], s1[128], nb[20], nb2[20];
@@ -1461,12 +1483,12 @@ static void solve_fam2(void) {
     { "c (constante)", "-4", -4 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("FAMILLE 2 : e^{u(x)}", "", prev_fam2, f, 3, "ETUDIER f(x)")) return;
+    if (!run_form_ex("FAMILLE 2 : e^{u(x)}", "", 2, f, 3, "ETUDIER f(x)")) return;
     double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0), c = parse_num(f[2].val, 0);
 
-    StudyResult sr;
+    static StudyResult sr;
     m_zero(&sr, sizeof(sr));
-    sr.eval = eval_fam2;
+    sr.fam_id = 2;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c;
 
     char u_sup[32], u_norm[36], up[24], s1[128];
@@ -1557,13 +1579,13 @@ static void solve_fam3(void) {
     { "c (+ constante)", "0", 0 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("FAMILLE 3 : (ax+b)e^{kx+d}+c", "", prev_fam3, f, 5, "ETUDIER f(x)")) return;
+    if (!run_form_ex("FAMILLE 3 : (ax+b)e^{kx+d}+c", "", 3, f, 5, "ETUDIER f(x)")) return;
     double a = parse_num(f[0].val, 1), b = parse_num(f[1].val, 0);
     double k = parse_num(f[2].val, 1), d = parse_num(f[3].val, 0), c = parse_num(f[4].val, 0);
 
-    StudyResult sr;
+    static StudyResult sr;
     m_zero(&sr, sizeof(sr));
-    sr.eval = eval_fam3;
+    sr.fam_id = 3;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = k; sr.params[3] = d; sr.params[4] = c;
 
     char u_s[24], exp_s[24], fac_s[28], s1[128], nb[20];
@@ -1654,12 +1676,12 @@ static void solve_fam4(void) {
     { "c (constante)", "1", 1 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("FAMILLE 4 : ae^{2x}+be^{x}+c", "", prev_fam4, f, 3, "ETUDIER f(x)")) return;
+    if (!run_form_ex("FAMILLE 4 : ae^{2x}+be^{x}+c", "", 4, f, 3, "ETUDIER f(x)")) return;
     double a = parse_num(f[0].val, 1), b = parse_num(f[1].val, -2), c = parse_num(f[2].val, 1);
 
-    StudyResult sr;
+    static StudyResult sr;
     m_zero(&sr, sizeof(sr));
-    sr.eval = eval_fam4;
+    sr.fam_id = 4;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c;
 
     char na[16], nb[16], nc[16], s1[128];
@@ -1738,13 +1760,13 @@ static void solve_fam5(void) {
     { "k (exposant)", "1", 1 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("FAMILLE 5 : QUOTIENT EXP", "", prev_fam5, f, 5, "ETUDIER f(x)")) return;
+    if (!run_form_ex("FAMILLE 5 : QUOTIENT EXP", "", 5, f, 5, "ETUDIER f(x)")) return;
     double a = parse_num(f[0].val, 1), b = parse_num(f[1].val, 1);
     double c = parse_num(f[2].val, 1), d = parse_num(f[3].val, 4), k = parse_num(f[4].val, 1);
 
-    StudyResult sr;
+    static StudyResult sr;
     m_zero(&sr, sizeof(sr));
-    sr.eval = eval_fam5;
+    sr.fam_id = 5;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c; sr.params[3] = d; sr.params[4] = k;
 
     char ek[20], s1[128], nb[20], num_s[48], den_s[48];
@@ -1800,7 +1822,7 @@ static void solve_fam5(void) {
 }
 
 static void run_module_study(void) {
-  static const char *items[5] = {
+  static const char items[5][56] = {
     "1. a\\xe^{kx} + bx + c  (Ex 27, 61, 101)",
     "2. e^{ax2+bx+c}        (Ex 59 : e^{u})",
     "3. (ax+b)e^{kx+d} + c  (Ex 62, 63, 102)",
@@ -1904,7 +1926,7 @@ static void add_r(LimResult *lr, const char *txt, eadk_color_t col) {
 }
 
 static void run_module_limits(void) {
-  static const char *modes[6] = {
+  static const char modes[6][56] = {
     "1. a\\xe^{kx} + b         (Ex 50, 107, 120a)",
     "2. a\\x(e^{x}/x^{n}) + bx+c (Ex 55, 56, 118a)",
     "3. a\\xx^{n}\\xe^{kx} + b   (Ex 51, 55, 119a)",
@@ -1933,7 +1955,7 @@ static void run_module_limits(void) {
     if (key_p(p, eadk_key_up))   { sel = (sel + 5) % 6; redraw = true; }
     if (key_p(p, eadk_key_down)) { sel = (sel + 1) % 6; redraw = true; }
     if (key_p(p, eadk_key_ok) || key_p(p, eadk_key_exe)) {
-      LimResult lr;
+      static LimResult lr;
       m_zero(&lr, sizeof(lr));
       char s[128], na[16], nb[16], nk[16];
 
@@ -2128,7 +2150,7 @@ static void run_module_simplify(void) {
     { "Bas    : nb seul  (b3)", "0", 0 }
   };
   while (!g_quit_app) {
-    if (!run_form_ex("SIMPLIFICATEUR EXP", "", prev_simp, f, 7, "SIMPLIFIER")) return;
+    if (!run_form_ex("SIMPLIFICATEUR EXP", "", 6, f, 7, "SIMPLIFIER")) return;
     double a1 = parse_num(f[0].val, 0), b1 = parse_num(f[1].val, 0), p1 = parse_num(f[2].val, 1);
     double a2 = parse_num(f[3].val, 0), b2 = parse_num(f[4].val, 0);
     double a3 = parse_num(f[5].val, 0), b3 = parse_num(f[6].val, 0);
@@ -2204,8 +2226,8 @@ static void run_module_simplify(void) {
  * ============================================================================ */
 
 static void run_module_eq(void) {
-  static const char *ops[5]     = { "=", "<", ">", "\\l", "\\g" };
-  static const char *ops_rev[5] = { "=", ">", "<", "\\g", "\\l" };
+  static const char ops[5][4]     = { "=", "<", ">", "\\l", "\\g" };
+  static const char ops_rev[5][4] = { "=", ">", "<", "\\g", "\\l" };
   int op = 0;
 
   NumField f[4] = {
@@ -2333,8 +2355,8 @@ static void run_module_eq(void) {
  * ============================================================================ */
 
 typedef struct {
-  const char *title;
-  const char *lines[10];
+  char title[56];
+  char lines[10][72];
   int n;
   bool draw_exp_fig;
 } CourseCard;
@@ -2538,9 +2560,9 @@ static void run_module_course(void) {
  * ============================================================================ */
 
 typedef struct {
-  const char *title;
-  const char *tag;
-  const char *lines[10];
+  char title[56];
+  char tag[16];
+  char lines[10][72];
   int n;
 } ExoCard;
 
@@ -2901,7 +2923,7 @@ static void gen_quiz_question(QuizQ *q) {
 
 static void run_module_quiz(void) {
   int score = 0, total = 0, streak = 0;
-  QuizQ q;
+  static QuizQ q;
   gen_quiz_question(&q);
   int sel = 0;
   int answered = -1; /* -1 = pas encore repondu */
@@ -2971,45 +2993,37 @@ static void run_module_quiz(void) {
  * ============================================================================ */
 
 static void draw_menu_icon(int idx, int x, int y, eadk_color_t col) {
-  switch (idx) {
-    case 0: /* Courbe + fleche (Etude complete) */
-      draw_hline(x, y + 12, 14, COL_MUTED);
-      draw_vline(x + 2, y, 14, COL_MUTED);
-      draw_line(x + 2, y + 10, x + 7, y + 8, col);
-      draw_line(x + 7, y + 8, x + 13, y + 1, col);
-      break;
-    case 1: /* Infini (Limites) */
-      draw_math_sym(x + 1, y + 1, 'i', col);
-      break;
-    case 2: /* Fraction (Simplificateur) */
-      draw_hline(x + 1, y + 7, 12, col);
-      draw_rect(x + 5, y + 2, 4, 3, col);
-      draw_rect(x + 5, y + 10, 4, 3, col);
-      break;
-    case 3: /* Equivalence (Equations) */
-      draw_math_sym(x + 1, y + 1, 'o', col);
-      break;
-    case 4: /* Livre (Cours) */
-      draw_box(x + 1, y + 1, 12, 12, COL_DARK_BTN, col);
-      draw_hline(x + 4, y + 4, 6, col);
-      draw_hline(x + 4, y + 8, 6, col);
-      break;
-    case 5: /* Check (Exos) */
-      draw_line(x + 1, y + 7, x + 5, y + 11, col);
-      draw_line(x + 5, y + 11, x + 13, y + 2, col);
-      break;
-    case 6: /* Eclair / Quiz */
-      draw_line(x + 8, y + 1, x + 3, y + 7, col);
-      draw_hline(x + 3, y + 7, 8, col);
-      draw_line(x + 10, y + 7, x + 5, y + 13, col);
-      break;
+  if (idx == 0) {
+    draw_hline(x, y + 12, 14, COL_MUTED);
+    draw_vline(x + 2, y, 14, COL_MUTED);
+    draw_thick_line(x + 3, y + 10, x + 8, y + 7, col);
+    draw_thick_line(x + 8, y + 7, x + 13, y + 1, col);
+  } else if (idx == 1) {
+    draw_math_sym(x + 1, y + 1, 'i', col);
+  } else if (idx == 2) {
+    draw_hline(x + 1, y + 7, 12, col);
+    draw_rect(x + 5, y + 2, 4, 3, col);
+    draw_rect(x + 5, y + 10, 4, 3, col);
+  } else if (idx == 3) {
+    draw_math_sym(x + 1, y + 1, 'o', col);
+  } else if (idx == 4) {
+    draw_box(x + 1, y + 1, 12, 12, COL_DARK_BTN, col);
+    draw_hline(x + 4, y + 4, 6, col);
+    draw_hline(x + 4, y + 8, 6, col);
+  } else if (idx == 5) {
+    draw_thick_line(x + 1, y + 7, x + 5, y + 11, col);
+    draw_thick_line(x + 5, y + 11, x + 13, y + 2, col);
+  } else if (idx == 6) {
+    draw_line(x + 8, y + 1, x + 3, y + 7, col);
+    draw_hline(x + 3, y + 7, 8, col);
+    draw_line(x + 10, y + 7, x + 5, y + 13, col);
   }
 }
 
 int main(int argc, char *argv[]) {
   (void)argc; (void)argv;
 
-  static const char *m_title[7] = {
+  static const char m_title[7][56] = {
     "Etude Complete (Derivee/Tab/Courbe)",
     "Limites & Croissances Comparees",
     "Simplificateur Algebrique (e^{A})",
