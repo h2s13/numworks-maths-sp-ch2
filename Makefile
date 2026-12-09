@@ -1,5 +1,6 @@
 Q ?= @
 CC = arm-none-eabi-gcc
+NM = arm-none-eabi-nm
 NWLINK = npx --yes -- nwlink@0.0.19
 BUILD_DIR = target
 
@@ -13,15 +14,13 @@ src = $(addprefix src/,\
 
 CFLAGS = -mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard
 CFLAGS += -Isrc
-CFLAGS += -Os -Wall -Wextra -std=c99
-CFLAGS += -ggdb
-LDFLAGS = -Wl,--relocatable
-LDFLAGS += -nostartfiles
-LDFLAGS += --specs=nano.specs
-LDFLAGS += --specs=nosys.specs
+CFLAGS += -Os -Wall -Wextra -std=c99 -fno-builtin
+LDFLAGS = -Wl,--relocatable -nostartfiles --specs=nano.specs -lm -lc -lgcc
 
 .PHONY: build
 build: $(BUILD_DIR)/maths-ch2-exp.nwa
+	@echo "SYMBOLS $<"
+	$(Q) $(NM) -u $<
 
 .PHONY: check
 check: $(BUILD_DIR)/maths-ch2-exp.bin

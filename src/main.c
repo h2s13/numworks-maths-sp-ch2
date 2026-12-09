@@ -1,6 +1,6 @@
 /*
  * ============================================================================
- *  EXP MASTER v2 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
+ *  EXP MASTER v4 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
  *  Application native C (EADK) pour NumWorks N0120
  *  - Moteur de rendu mathematique custom (exposants, fractions, limites,
  *    symboles infini/fleches/quantificateurs, tableaux de variations, courbes)
@@ -12,10 +12,140 @@
  */
 
 #include "eadk.h"
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+
+/* ============================================================================
+ * 0. MINI STDLIB / FORMATTER AUTONOME (ZERO stdio / ZERO sbrk / ZERO NaN KB)
+ * ============================================================================ */
+
+static size_t m_strlen(const char *s) {
+  size_t n = 0;
+  while (s[n]) n++;
+  return n;
+}
+
+static const char *m_strchr(const char *s, int c) {
+  while (*s) {
+    if (*s == (char)c) return s;
+    s++;
+  }
+  return NULL;
+}
+
+static int m_strcmp(const char *a, const char *b) {
+  while (*a && *a == *b) { a++; b++; }
+  return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static const char *m_strstr(const char *hay, const char *needle) {
+  if (!needle[0]) return hay;
+  for (size_t i = 0; hay[i]; i++) {
+    size_t j = 0;
+    while (needle[j] && hay[i + j] == needle[j]) j++;
+    if (!needle[j]) return hay + i;
+  }
+  return NULL;
+}
+
+static void m_zero(void *dst, size_t n) {
+  volatile uint8_t *p = (volatile uint8_t *)dst;
+  for (size_t i = 0; i < n; i++) p[i] = 0;
+}
+
+static void m_memcpy(void *dst, const void *src, size_t n) {
+  volatile uint8_t *d = (volatile uint8_t *)dst;
+  const uint8_t *s = (const uint8_t *)src;
+  for (size_t i = 0; i < n; i++) d[i] = s[i];
+}
+
+static void m_memmove(void *dst, const void *src, size_t n) {
+  volatile uint8_t *d = (volatile uint8_t *)dst;
+  const uint8_t *s = (const uint8_t *)src;
+  if (d < (volatile uint8_t *)s) {
+    for (size_t i = 0; i < n; i++) d[i] = s[i];
+  } else if (d > (volatile uint8_t *)s) {
+    for (size_t i = n; i > 0; i--) d[i - 1] = s[i - 1];
+  }
+}
+
+static int m_snprintf(char *buf, size_t size, const char *fmt, ...) {
+  if (size == 0) return 0;
+  size_t pos = 0;
+  va_list ap;
+  va_start(ap, fmt);
+  for (size_t i = 0; fmt[i]; i++) {
+    if (fmt[i] != '%') {
+      if (pos + 1 < size) buf[pos] = fmt[i];
+      pos++;
+      continue;
+    }
+    i++;
+    if (!fmt[i]) break;
+    if (fmt[i] == '%') {
+      if (pos + 1 < size) buf[pos] = '%';
+      pos++;
+      continue;
+    }
+    bool force_plus = false;
+    bool zero_pad = false;
+    int width = 0;
+    bool is_long = false;
+    if (fmt[i] == '+') { force_plus = true; i++; }
+    if (fmt[i] == '0') { zero_pad = true; i++; }
+    while (fmt[i] >= '0' && fmt[i] <= '9') {
+      width = width * 10 + (fmt[i] - '0');
+      i++;
+    }
+    if (fmt[i] == 'l') { is_long = true; i++; }
+    char spec = fmt[i];
+    if (spec == 's') {
+      const char *s = va_arg(ap, const char *);
+      if (!s) s = "";
+      while (*s) {
+        if (pos + 1 < size) buf[pos] = *s;
+        pos++;
+        s++;
+      }
+    } else if (spec == 'c') {
+      char c = (char)va_arg(ap, int);
+      if (pos + 1 < size) buf[pos] = c;
+      pos++;
+    } else if (spec == 'd') {
+      long v = is_long ? va_arg(ap, long) : (long)va_arg(ap, int);
+      bool neg = v < 0;
+      unsigned long uv = neg ? (unsigned long)(-(v + 1)) + 1UL : (unsigned long)v;
+      char tmp[24];
+      int tlen = 0;
+      if (uv == 0) tmp[tlen++] = '0';
+      else {
+        while (uv > 0 && tlen < 22) {
+          tmp[tlen++] = (char)('0' + (uv % 10UL));
+          uv /= 10UL;
+        }
+      }
+      int pad = width - tlen;
+      if (neg || force_plus) {
+        if (pos + 1 < size) buf[pos] = neg ? '-' : '+';
+        pos++;
+        if (zero_pad && pad > 0) pad--;
+      }
+      while (pad > 0) {
+        if (pos + 1 < size) buf[pos] = zero_pad ? '0' : ' ';
+        pos++;
+        pad--;
+      }
+      while (tlen > 0) {
+        if (pos + 1 < size) buf[pos] = tmp[--tlen];
+        pos++;
+      }
+    }
+  }
+  buf[pos < size ? pos : size - 1] = '\0';
+  va_end(ap);
+  return (int)pos;
+}
 
 const char eadk_app_name[] __attribute__((section(".rodata.eadk_app_name"))) = "Maths Ch2 Exp";
 const uint32_t eadk_api_level __attribute__((section(".rodata.eadk_api_level"))) = 0;
@@ -138,13 +268,13 @@ static double parse_num(const char *s, double fallback) {
 /* Formatage propre d'un nombre sans printf("%f") */
 static void fmt_num_prec(char *buf, int max_len, double val, int prec) {
   if (is_zero(val)) {
-    snprintf(buf, (size_t)max_len, "0");
+    m_snprintf(buf, (size_t)max_len, "0");
     return;
   }
   bool neg = val < 0.0;
   double a = neg ? -val : val;
   if (a >= 1e6) {
-    snprintf(buf, (size_t)max_len, neg ? "-inf" : "+inf");
+    m_snprintf(buf, (size_t)max_len, neg ? "-inf" : "+inf");
     return;
   }
   long scale = 1;
@@ -153,16 +283,16 @@ static void fmt_num_prec(char *buf, int max_len, double val, int prec) {
   long ipart = rounded / scale;
   long fpart = rounded % scale;
   if (fpart == 0) {
-    snprintf(buf, (size_t)max_len, "%s%ld", neg ? "-" : "", ipart);
+    m_snprintf(buf, (size_t)max_len, "%s%ld", neg ? "-" : "", ipart);
     return;
   }
   char fbuf[24];
-  if (prec == 1) snprintf(fbuf, sizeof(fbuf), "%01ld", fpart);
-  else if (prec == 2) snprintf(fbuf, sizeof(fbuf), "%02ld", fpart);
-  else snprintf(fbuf, sizeof(fbuf), "%03ld", fpart);
-  int flen = (int)strlen(fbuf);
+  if (prec == 1) m_snprintf(fbuf, sizeof(fbuf), "%01ld", fpart);
+  else if (prec == 2) m_snprintf(fbuf, sizeof(fbuf), "%02ld", fpart);
+  else m_snprintf(fbuf, sizeof(fbuf), "%03ld", fpart);
+  int flen = (int)m_strlen(fbuf);
   while (flen > 0 && fbuf[flen - 1] == '0') { fbuf[--flen] = '\0'; }
-  snprintf(buf, (size_t)max_len, "%s%ld,%s", neg ? "-" : "", ipart, fbuf);
+  m_snprintf(buf, (size_t)max_len, "%s%ld,%s", neg ? "-" : "", ipart, fbuf);
 }
 
 static void fmt_num(char *buf, int max_len, double val) {
@@ -171,7 +301,7 @@ static void fmt_num(char *buf, int max_len, double val) {
 
 /* Formate une fraction exacte p/q si a et b sont entiers, sinon decimal */
 static void fmt_ratio(char *buf, int max_len, double num, double den) {
-  if (is_zero(den)) { snprintf(buf, (size_t)max_len, "?"); return; }
+  if (is_zero(den)) { m_snprintf(buf, (size_t)max_len, "?"); return; }
   double q = num / den;
   if (is_int(q)) {
     fmt_num(buf, max_len, q);
@@ -183,8 +313,8 @@ static void fmt_ratio(char *buf, int max_len, double num, double den) {
     if (d < 0) { p = -p; d = -d; }
     int g = m_gcd(p, d);
     p /= g; d /= g;
-    if (d == 1) snprintf(buf, (size_t)max_len, "%d", p);
-    else snprintf(buf, (size_t)max_len, "%d/%d", p, d);
+    if (d == 1) m_snprintf(buf, (size_t)max_len, "%d", p);
+    else m_snprintf(buf, (size_t)max_len, "%d/%d", p, d);
     return;
   }
   fmt_num(buf, max_len, q);
@@ -195,20 +325,20 @@ static void fmt_linear(char *buf, int max_len, double a, double b) {
   char nb[20];
   buf[0] = '\0';
   if (!is_zero(a)) {
-    if (is_zero(a - 1.0)) snprintf(buf, (size_t)max_len, "x");
-    else if (is_zero(a + 1.0)) snprintf(buf, (size_t)max_len, "-x");
-    else { fmt_num(nb, sizeof(nb), a); snprintf(buf, (size_t)max_len, "%sx", nb); }
+    if (is_zero(a - 1.0)) m_snprintf(buf, (size_t)max_len, "x");
+    else if (is_zero(a + 1.0)) m_snprintf(buf, (size_t)max_len, "-x");
+    else { fmt_num(nb, sizeof(nb), a); m_snprintf(buf, (size_t)max_len, "%sx", nb); }
   }
   if (!is_zero(b)) {
     fmt_num(nb, sizeof(nb), m_fabs(b));
-    int len = (int)strlen(buf);
+    int len = (int)m_strlen(buf);
     if (len == 0) {
-      snprintf(buf, (size_t)max_len, "%s%s", b < 0 ? "-" : "", nb);
+      m_snprintf(buf, (size_t)max_len, "%s%s", b < 0 ? "-" : "", nb);
     } else {
-      snprintf(buf + len, (size_t)(max_len - len), "%s%s", b < 0 ? "-" : "+", nb);
+      m_snprintf(buf + len, (size_t)(max_len - len), "%s%s", b < 0 ? "-" : "+", nb);
     }
   }
-  if (buf[0] == '\0') snprintf(buf, (size_t)max_len, "0");
+  if (buf[0] == '\0') m_snprintf(buf, (size_t)max_len, "0");
 }
 
 /* Formate ax^2 + bx + c pour un exposant (dans ^{...}) ou normal */
@@ -217,37 +347,37 @@ static void fmt_quad(char *buf, int max_len, double a, double b, double c, bool 
   buf[0] = '\0';
   const char *x2 = in_sup ? "x2" : "x^{2}";
   if (!is_zero(a)) {
-    if (is_zero(a - 1.0)) snprintf(buf, (size_t)max_len, "%s", x2);
-    else if (is_zero(a + 1.0)) snprintf(buf, (size_t)max_len, "-%s", x2);
-    else { fmt_num(nb, sizeof(nb), a); snprintf(buf, (size_t)max_len, "%s%s", nb, x2); }
+    if (is_zero(a - 1.0)) m_snprintf(buf, (size_t)max_len, "%s", x2);
+    else if (is_zero(a + 1.0)) m_snprintf(buf, (size_t)max_len, "-%s", x2);
+    else { fmt_num(nb, sizeof(nb), a); m_snprintf(buf, (size_t)max_len, "%s%s", nb, x2); }
   }
   if (!is_zero(b)) {
-    int len = (int)strlen(buf);
+    int len = (int)m_strlen(buf);
     double ab = m_fabs(b);
     const char *sgn = (len == 0) ? (b < 0 ? "-" : "") : (b < 0 ? "-" : "+");
-    if (is_zero(ab - 1.0)) snprintf(buf + len, (size_t)(max_len - len), "%sx", sgn);
-    else { fmt_num(nb, sizeof(nb), ab); snprintf(buf + len, (size_t)(max_len - len), "%s%sx", sgn, nb); }
+    if (is_zero(ab - 1.0)) m_snprintf(buf + len, (size_t)(max_len - len), "%sx", sgn);
+    else { fmt_num(nb, sizeof(nb), ab); m_snprintf(buf + len, (size_t)(max_len - len), "%s%sx", sgn, nb); }
   }
   if (!is_zero(c)) {
-    int len = (int)strlen(buf);
+    int len = (int)m_strlen(buf);
     fmt_num(nb, sizeof(nb), m_fabs(c));
     const char *sgn = (len == 0) ? (c < 0 ? "-" : "") : (c < 0 ? "-" : "+");
-    snprintf(buf + len, (size_t)(max_len - len), "%s%s", sgn, nb);
+    m_snprintf(buf + len, (size_t)(max_len - len), "%s%s", sgn, nb);
   }
-  if (buf[0] == '\0') snprintf(buf, (size_t)max_len, "0");
+  if (buf[0] == '\0') m_snprintf(buf, (size_t)max_len, "0");
 }
 
 /* Formate a * e^{kx} */
 static void fmt_a_ekx(char *buf, int max_len, double a, double k, double d) {
   char e_arg[32], nb[20];
   fmt_linear(e_arg, sizeof(e_arg), k, d);
-  if (is_zero(a)) { snprintf(buf, (size_t)max_len, "0"); return; }
+  if (is_zero(a)) { m_snprintf(buf, (size_t)max_len, "0"); return; }
   if (is_zero(k) && is_zero(d)) { fmt_num(buf, max_len, a); return; }
-  if (is_zero(a - 1.0)) snprintf(buf, (size_t)max_len, "e^{%s}", e_arg);
-  else if (is_zero(a + 1.0)) snprintf(buf, (size_t)max_len, "-e^{%s}", e_arg);
+  if (is_zero(a - 1.0)) m_snprintf(buf, (size_t)max_len, "e^{%s}", e_arg);
+  else if (is_zero(a + 1.0)) m_snprintf(buf, (size_t)max_len, "-e^{%s}", e_arg);
   else {
     fmt_num(nb, sizeof(nb), a);
-    snprintf(buf, (size_t)max_len, "%se^{%s}", nb, e_arg);
+    m_snprintf(buf, (size_t)max_len, "%se^{%s}", nb, e_arg);
   }
 }
 
@@ -674,7 +804,7 @@ typedef struct {
 
 /* Edite un champ texte numerique avec le clavier NumWorks, retourne true si modifie */
 static bool handle_num_input(eadk_keyboard_state_t p, char *buf, int maxlen) {
-  int len = (int)strlen(buf);
+  int len = (int)m_strlen(buf);
   char ch = 0;
   if (key_p(p, eadk_key_zero))  ch = '0';
   else if (key_p(p, eadk_key_one))   ch = '1';
@@ -689,7 +819,7 @@ static bool handle_num_input(eadk_keyboard_state_t p, char *buf, int maxlen) {
   else if (key_p(p, eadk_key_dot))   ch = '.';
 
   if (ch != 0) {
-    if (ch == '.' && strchr(buf, '.') != NULL) return false;
+    if (ch == '.' && m_strchr(buf, '.') != NULL) return false;
     if (len < maxlen - 1) {
       buf[len] = ch;
       buf[len + 1] = '\0';
@@ -702,10 +832,10 @@ static bool handle_num_input(eadk_keyboard_state_t p, char *buf, int maxlen) {
     if (len == 0) {
       buf[0] = '-'; buf[1] = '\0'; return true;
     } else if (buf[0] == '-') {
-      memmove(buf, buf + 1, (size_t)len);
+      m_memmove(buf, buf + 1, (size_t)len);
       return true;
     } else if (len < maxlen - 1) {
-      memmove(buf + 1, buf, (size_t)(len + 1));
+      m_memmove(buf + 1, buf, (size_t)(len + 1));
       buf[0] = '-';
       return true;
     }
@@ -762,7 +892,7 @@ static bool run_form_ex(const char *title, const char *formula_preview,
         int vx = 212, vw = 92;
         draw_rect(vx, y + 2, vw, row_h - 7, COL_DARK_BTN);
         char disp[20];
-        snprintf(disp, sizeof(disp), "%s%s", fields[i].val, active ? "_" : "");
+        m_snprintf(disp, sizeof(disp), "%s%s", fields[i].val, active ? "_" : "");
         draw_math(vx + 5, y + (row_h - 17) / 2, disp, active ? COL_AMBER : COL_TEXT, COL_DARK_BTN);
       }
       /* Bouton action */
@@ -1005,7 +1135,7 @@ static void draw_function_graph(EvalFn fn, const double *params, const VarTableD
   if (vt->has_asym_l || vt->has_asym_r) {
     char al[28], nb[16];
     fmt_num(nb, sizeof(nb), vt->has_asym_l ? vt->asym_l : vt->asym_r);
-    snprintf(al, sizeof(al), "AH: y=%s", nb);
+    m_snprintf(al, sizeof(al), "AH: y=%s", nb);
     int aw = measure_math(al) + 8;
     draw_rect(gx + gw - aw - 4, gy + 3, aw, 15, COL_AMBER_BG);
     draw_math(gx + gw - aw, gy + 4, al, COL_AMBER, COL_AMBER_BG);
@@ -1042,7 +1172,7 @@ typedef struct {
 
 static void add_line(char arr[][128], eadk_color_t *cols, int *cnt, const char *txt, eadk_color_t col) {
   if (*cnt >= 10) return;
-  snprintf(arr[*cnt], 128, "%s", txt);
+  m_snprintf(arr[*cnt], 128, "%s", txt);
   cols[*cnt] = col;
   (*cnt)++;
 }
@@ -1054,7 +1184,7 @@ static void show_study_pages(const StudyResult *sr) {
   while (!g_quit_app) {
     if (redraw) {
       char badge[24];
-      snprintf(badge, sizeof(badge), "Page %d/4", page + 1);
+      m_snprintf(badge, sizeof(badge), "Page %d/4", page + 1);
       if (page == 0)      draw_header("ETUDE : DERIVEE & SIGNE", badge);
       else if (page == 1) draw_header("ETUDE : VARIATIONS & LIM", badge);
       else if (page == 2) draw_header("TABLEAU DE VARIATIONS", badge);
@@ -1102,16 +1232,16 @@ static void prev_fam1(const NumField *f, char *out, int ml) {
   char ea[32], lin[32];
   fmt_a_ekx(ea, sizeof(ea), a, k, 0);
   fmt_linear(lin, sizeof(lin), b, c);
-  if (is_zero(b) && is_zero(c)) snprintf(out, (size_t)ml, "f(x) = %s", ea);
-  else if (is_zero(a)) snprintf(out, (size_t)ml, "f(x) = %s", lin);
-  else snprintf(out, (size_t)ml, "f(x) = %s %s%s", ea, (lin[0] == '-' ? "" : "+ "), lin);
+  if (is_zero(b) && is_zero(c)) m_snprintf(out, (size_t)ml, "f(x) = %s", ea);
+  else if (is_zero(a)) m_snprintf(out, (size_t)ml, "f(x) = %s", lin);
+  else m_snprintf(out, (size_t)ml, "f(x) = %s %s%s", ea, (lin[0] == '-' ? "" : "+ "), lin);
 }
 
 static void prev_fam2(const NumField *f, char *out, int ml) {
   double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0), c = parse_num(f[2].val, 0);
   char u_sup[36];
   fmt_quad(u_sup, sizeof(u_sup), a, b, c, true);
-  snprintf(out, (size_t)ml, "f(x) = e^{%s}", u_sup);
+  m_snprintf(out, (size_t)ml, "f(x) = e^{%s}", u_sup);
 }
 
 static void prev_fam3(const NumField *f, char *out, int ml) {
@@ -1120,8 +1250,8 @@ static void prev_fam3(const NumField *f, char *out, int ml) {
   char u_s[28], exp_s[28], nb[20];
   fmt_linear(u_s, sizeof(u_s), a, b);
   fmt_linear(exp_s, sizeof(exp_s), k, d);
-  if (is_zero(c)) snprintf(out, (size_t)ml, "f(x) = (%s)e^{%s}", u_s, exp_s);
-  else { fmt_num(nb, sizeof(nb), m_fabs(c)); snprintf(out, (size_t)ml, "f(x) = (%s)e^{%s} %s %s", u_s, exp_s, c < 0 ? "-" : "+", nb); }
+  if (is_zero(c)) m_snprintf(out, (size_t)ml, "f(x) = (%s)e^{%s}", u_s, exp_s);
+  else { fmt_num(nb, sizeof(nb), m_fabs(c)); m_snprintf(out, (size_t)ml, "f(x) = (%s)e^{%s} %s %s", u_s, exp_s, c < 0 ? "-" : "+", nb); }
 }
 
 static void prev_fam4(const NumField *f, char *out, int ml) {
@@ -1130,9 +1260,9 @@ static void prev_fam4(const NumField *f, char *out, int ml) {
   fmt_a_ekx(ea, sizeof(ea), a, 2, 0);
   fmt_a_ekx(eb, sizeof(eb), m_fabs(b), 1, 0);
   fmt_num(nc, sizeof(nc), m_fabs(c));
-  snprintf(out, (size_t)ml, "f(x) = %s", ea);
-  if (!is_zero(b)) { int l = (int)strlen(out); snprintf(out + l, (size_t)(ml - l), " %s %s", b < 0 ? "-" : "+", eb); }
-  if (!is_zero(c)) { int l = (int)strlen(out); snprintf(out + l, (size_t)(ml - l), " %s %s", c < 0 ? "-" : "+", nc); }
+  m_snprintf(out, (size_t)ml, "f(x) = %s", ea);
+  if (!is_zero(b)) { int l = (int)m_strlen(out); m_snprintf(out + l, (size_t)(ml - l), " %s %s", b < 0 ? "-" : "+", eb); }
+  if (!is_zero(c)) { int l = (int)m_strlen(out); m_snprintf(out + l, (size_t)(ml - l), " %s %s", c < 0 ? "-" : "+", nc); }
 }
 
 static void prev_fam5(const NumField *f, char *out, int ml) {
@@ -1141,7 +1271,7 @@ static void prev_fam5(const NumField *f, char *out, int ml) {
   char fa[24], fb[20], fc[24], fd[20];
   fmt_a_ekx(fa, sizeof(fa), a, k, 0); fmt_num(fb, sizeof(fb), m_fabs(b));
   fmt_a_ekx(fc, sizeof(fc), c, k, 0); fmt_num(fd, sizeof(fd), m_fabs(d));
-  snprintf(out, (size_t)ml, "f(x) = (%s%s%s)/(%s%s%s)", fa, b < 0 ? "-" : "+", fb, fc, d < 0 ? "-" : "+", fd);
+  m_snprintf(out, (size_t)ml, "f(x) = (%s%s%s)/(%s%s%s)", fa, b < 0 ? "-" : "+", fb, fc, d < 0 ? "-" : "+", fd);
 }
 
 static void prev_simp(const NumField *f, char *out, int ml) {
@@ -1154,14 +1284,14 @@ static void prev_simp(const NumField *f, char *out, int ml) {
   fmt_linear(e3, sizeof(e3), a3, b3);
   fmt_num(ps, sizeof(ps), p1);
   if (is_zero(p1 - 1.0)) {
-    if (is_zero(a2) && is_zero(b2)) snprintf(num, sizeof(num), "e^{%s}", e1);
-    else snprintf(num, sizeof(num), "e^{%s}\\xe^{%s}", e1, e2);
+    if (is_zero(a2) && is_zero(b2)) m_snprintf(num, sizeof(num), "e^{%s}", e1);
+    else m_snprintf(num, sizeof(num), "e^{%s}\\xe^{%s}", e1, e2);
   } else {
-    if (is_zero(a2) && is_zero(b2)) snprintf(num, sizeof(num), "(e^{%s})^{%s}", e1, ps);
-    else snprintf(num, sizeof(num), "(e^{%s})^{%s}\\xe^{%s}", e1, ps, e2);
+    if (is_zero(a2) && is_zero(b2)) m_snprintf(num, sizeof(num), "(e^{%s})^{%s}", e1, ps);
+    else m_snprintf(num, sizeof(num), "(e^{%s})^{%s}\\xe^{%s}", e1, ps, e2);
   }
-  if (is_zero(a3) && is_zero(b3)) snprintf(out, (size_t)ml, "Apercu: %s", num);
-  else snprintf(out, (size_t)ml, "Apercu: (%s)/e^{%s}", num, e3);
+  if (is_zero(a3) && is_zero(b3)) m_snprintf(out, (size_t)ml, "Apercu: %s", num);
+  else m_snprintf(out, (size_t)ml, "Apercu: (%s)/e^{%s}", num, e3);
 }
 
 /* Famille 1 : f(x) = a*e^{kx} + bx + c */
@@ -1178,15 +1308,15 @@ static void solve_fam1(void) {
     double b = parse_num(f[2].val, 0), c = parse_num(f[3].val, 0);
 
     StudyResult sr;
-    memset(&sr, 0, sizeof(sr));
+    m_zero(&sr, sizeof(sr));
     sr.eval = eval_fam1;
     sr.params[0] = a; sr.params[1] = k; sr.params[2] = b; sr.params[3] = c;
 
     char ea[28], lin[24], s1[128], nb[20], nb2[20];
     fmt_a_ekx(ea, sizeof(ea), a, k, 0);
     fmt_linear(lin, sizeof(lin), b, c);
-    if (is_zero(b) && is_zero(c)) snprintf(sr.title, sizeof(sr.title), "f(x) = %s", ea);
-    else snprintf(sr.title, sizeof(sr.title), "f(x) = %s %s%s", ea, (lin[0] == '-' ? "" : "+ "), lin);
+    if (is_zero(b) && is_zero(c)) m_snprintf(sr.title, sizeof(sr.title), "f(x) = %s", ea);
+    else m_snprintf(sr.title, sizeof(sr.title), "f(x) = %s %s%s", ea, (lin[0] == '-' ? "" : "+ "), lin);
 
     double A = a * k;
     char d_ea[28];
@@ -1194,10 +1324,10 @@ static void solve_fam1(void) {
 
     /* Etape 1 : Derivee */
     add_line(sr.p1, sr.c1, &sr.n1, "1ere etape : Calcul de la derivee", COL_CYAN);
-    if (is_zero(b)) snprintf(s1, sizeof(s1), "f'(x) = %s  (\\a x \\e \\R)", d_ea);
+    if (is_zero(b)) m_snprintf(s1, sizeof(s1), "f'(x) = %s  (\\a x \\e \\R)", d_ea);
     else {
       fmt_num(nb, sizeof(nb), m_fabs(b));
-      snprintf(s1, sizeof(s1), "f'(x) = %s %s %s  (\\a x \\e \\R)", d_ea, b < 0 ? "-" : "+", nb);
+      m_snprintf(s1, sizeof(s1), "f'(x) = %s %s %s  (\\a x \\e \\R)", d_ea, b < 0 ? "-" : "+", nb);
     }
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
 
@@ -1207,16 +1337,16 @@ static void solve_fam1(void) {
       sr.vt.has_root = false;
       sr.vt.sign_left = sr.vt.sign_right = is_zero(b) ? 0 : (b > 0 ? 1 : -1);
       fmt_num(nb, sizeof(nb), b);
-      snprintf(s1, sizeof(s1), "f'(x) = %s (constante)", nb);
+      m_snprintf(s1, sizeof(s1), "f'(x) = %s (constante)", nb);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
     } else if (is_zero(b)) {
       sr.vt.has_root = false;
       sr.vt.sign_left = sr.vt.sign_right = (A > 0 ? 1 : -1);
       fmt_num(nb, sizeof(nb), A);
       fmt_a_ekx(nb2, sizeof(nb2), 1, k, 0);
-      snprintf(s1, sizeof(s1), "Puisque %s %s 0 et %s > 0 (\\a x \\e \\R),", nb, A > 0 ? ">" : "<", nb2);
+      m_snprintf(s1, sizeof(s1), "Puisque %s %s 0 et %s > 0 (\\a x \\e \\R),", nb, A > 0 ? ">" : "<", nb2);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-      snprintf(s1, sizeof(s1), "alors f'(x) %s 0 pour tout x \\e \\R.", A > 0 ? ">" : "<");
+      m_snprintf(s1, sizeof(s1), "alors f'(x) %s 0 pour tout x \\e \\R.", A > 0 ? ">" : "<");
       add_line(sr.p1, sr.c1, &sr.n1, s1, A > 0 ? COL_GREEN : COL_RED);
     } else if (A * b > 0) {
       /* METHODE 1 : Meme signe */
@@ -1224,13 +1354,13 @@ static void solve_fam1(void) {
       sr.vt.sign_left = sr.vt.sign_right = (A > 0 ? 1 : -1);
       add_line(sr.p1, sr.c1, &sr.n1, "[Methode 1 : signe constant]", COL_AMBER);
       fmt_a_ekx(nb2, sizeof(nb2), 1, k, 0);
-      snprintf(s1, sizeof(s1), "On sait que %s > 0 pour tout reel x.", nb2);
+      m_snprintf(s1, sizeof(s1), "On sait que %s > 0 pour tout reel x.", nb2);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
       fmt_num(nb, sizeof(nb), b);
-      snprintf(s1, sizeof(s1), "Donc %s %s 0, d'ou f'(x) %s %s %s 0.",
+      m_snprintf(s1, sizeof(s1), "Donc %s %s 0, d'ou f'(x) %s %s %s 0.",
                d_ea, A > 0 ? ">" : "<", A > 0 ? ">" : "<", nb, A > 0 ? ">" : "<");
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-      snprintf(s1, sizeof(s1), "Par consequent f'(x) %s 0 sur \\R.", A > 0 ? ">" : "<");
+      m_snprintf(s1, sizeof(s1), "Par consequent f'(x) %s 0 sur \\R.", A > 0 ? ">" : "<");
       add_line(sr.p1, sr.c1, &sr.n1, s1, A > 0 ? COL_GREEN : COL_RED);
     } else {
       /* METHODE 2 : Changement de signe */
@@ -1239,10 +1369,10 @@ static void solve_fam1(void) {
       double x0 = m_ln(R) / k;
       sr.vt.x0 = x0;
       if (is_zero(R - 1.0)) {
-        snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "0");
+        m_snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "0");
       } else {
         char rbuf[16]; fmt_ratio(rbuf, sizeof(rbuf), -b, A);
-        if (is_zero(k - 1.0)) snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "ln(%s)", rbuf);
+        if (is_zero(k - 1.0)) m_snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "ln(%s)", rbuf);
         else fmt_num(sr.vt.x0_str, sizeof(sr.vt.x0_str), x0);
       }
       fmt_num(sr.vt.y0_str, sizeof(sr.vt.y0_str), eval_fam1(x0, sr.params));
@@ -1252,20 +1382,20 @@ static void solve_fam1(void) {
       add_line(sr.p1, sr.c1, &sr.n1, "[Methode 2 : resolution f'(x) > 0]", COL_AMBER);
       char rbuf[16]; fmt_ratio(rbuf, sizeof(rbuf), -b, A);
       fmt_a_ekx(nb2, sizeof(nb2), 1, k, 0);
-      snprintf(s1, sizeof(s1), "f'(x) > 0 \\o %s %s %s", nb2, A > 0 ? ">" : "<", rbuf);
+      m_snprintf(s1, sizeof(s1), "f'(x) > 0 \\o %s %s %s", nb2, A > 0 ? ">" : "<", rbuf);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
       if (is_zero(R - 1.0)) {
-        snprintf(s1, sizeof(s1), "\\o %s %s e^{0} \\o x %s 0", nb2, A > 0 ? ">" : "<", sr.vt.sign_right > 0 ? ">" : "<");
+        m_snprintf(s1, sizeof(s1), "\\o %s %s e^{0} \\o x %s 0", nb2, A > 0 ? ">" : "<", sr.vt.sign_right > 0 ? ">" : "<");
         add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
       } else {
         fmt_num(nb, sizeof(nb), x0);
-        snprintf(s1, sizeof(s1), "\\o x %s %s (\\p %s)", sr.vt.sign_right > 0 ? ">" : "<", sr.vt.x0_str, nb);
+        m_snprintf(s1, sizeof(s1), "\\o x %s %s (\\p %s)", sr.vt.sign_right > 0 ? ">" : "<", sr.vt.x0_str, nb);
         add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
       }
       if (sr.vt.sign_right > 0)
-        snprintf(s1, sizeof(s1), "f'(x)>0 sur ]%s;+\\i[, \\l0 sur ]-\\i;%s]", sr.vt.x0_str, sr.vt.x0_str);
+        m_snprintf(s1, sizeof(s1), "f'(x)>0 sur ]%s;+\\i[, \\l0 sur ]-\\i;%s]", sr.vt.x0_str, sr.vt.x0_str);
       else
-        snprintf(s1, sizeof(s1), "f'(x)>0 sur ]-\\i;%s[, \\l0 sur [%s;+\\i[", sr.vt.x0_str, sr.vt.x0_str);
+        m_snprintf(s1, sizeof(s1), "f'(x)>0 sur ]-\\i;%s[, \\l0 sur [%s;+\\i[", sr.vt.x0_str, sr.vt.x0_str);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_GREEN);
     }
 
@@ -1279,13 +1409,13 @@ static void solve_fam1(void) {
       else
         add_line(sr.p2, sr.c2, &sr.n2, "f'(x) = 0, donc f est constante sur \\R.", COL_MUTED);
     } else {
-      snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]",
+      m_snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]",
                sr.vt.sign_left > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_left > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[",
+      m_snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[",
                sr.vt.sign_right > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_right > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "Extremum : f(%s) = %s", sr.vt.x0_str, sr.vt.y0_str);
+      m_snprintf(s1, sizeof(s1), "Extremum : f(%s) = %s", sr.vt.x0_str, sr.vt.y0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_AMBER);
     }
 
@@ -1297,26 +1427,26 @@ static void solve_fam1(void) {
       char *dest = pinf ? sr.vt.lim_plus : sr.vt.lim_minus;
       char reason[48];
       if (exp_inf) {
-        snprintf(dest, 16, a > 0 ? "+\\i" : "-\\i");
+        m_snprintf(dest, 16, a > 0 ? "+\\i" : "-\\i");
         if (!is_zero(b) && ((a > 0 && ((pinf && b < 0) || (!pinf && b > 0))) ||
                             (a < 0 && ((pinf && b > 0) || (!pinf && b < 0))))) {
-          snprintf(reason, sizeof(reason), "(exp l'emporte sur bx)");
+          m_snprintf(reason, sizeof(reason), "(exp l'emporte sur bx)");
         } else {
-          snprintf(reason, sizeof(reason), "(par somme/produit)");
+          m_snprintf(reason, sizeof(reason), "(par somme/produit)");
         }
       } else {
         if (!is_zero(b)) {
           bool b_pos = (pinf ? (b > 0) : (b < 0));
-          snprintf(dest, 16, b_pos ? "+\\i" : "-\\i");
-          snprintf(reason, sizeof(reason), "(e^{kx}\\r0 et bx\\r%s)", b_pos ? "+\\i" : "-\\i");
+          m_snprintf(dest, 16, b_pos ? "+\\i" : "-\\i");
+          m_snprintf(reason, sizeof(reason), "(e^{kx}\\r0 et bx\\r%s)", b_pos ? "+\\i" : "-\\i");
         } else {
           fmt_num(dest, 16, c);
-          snprintf(reason, sizeof(reason), "(e^{kx}\\r0 -> AH y=%s)", dest);
+          m_snprintf(reason, sizeof(reason), "(e^{kx}\\r0 -> AH y=%s)", dest);
           if (pinf) { sr.vt.has_asym_r = true; sr.vt.asym_r = c; }
           else      { sr.vt.has_asym_l = true; sr.vt.asym_l = c; }
         }
       }
-      snprintf(s1, sizeof(s1), "En %s : lim f(x) = %s %s", pinf ? "+\\i" : "-\\i", dest, reason);
+      m_snprintf(s1, sizeof(s1), "En %s : lim f(x) = %s %s", pinf ? "+\\i" : "-\\i", dest, reason);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
     }
     show_study_pages(&sr);
@@ -1335,7 +1465,7 @@ static void solve_fam2(void) {
     double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0), c = parse_num(f[2].val, 0);
 
     StudyResult sr;
-    memset(&sr, 0, sizeof(sr));
+    m_zero(&sr, sizeof(sr));
     sr.eval = eval_fam2;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c;
 
@@ -1343,24 +1473,24 @@ static void solve_fam2(void) {
     fmt_quad(u_sup, sizeof(u_sup), a, b, c, true);
     fmt_quad(u_norm, sizeof(u_norm), a, b, c, false);
     fmt_linear(up, sizeof(up), 2.0 * a, b);
-    snprintf(sr.title, sizeof(sr.title), "f(x) = e^{%s}", u_sup);
+    m_snprintf(sr.title, sizeof(sr.title), "f(x) = e^{%s}", u_sup);
 
     add_line(sr.p1, sr.c1, &sr.n1, "1ere etape : Derivee (e^{u})' = u'\\xe^{u}", COL_CYAN);
-    snprintf(s1, sizeof(s1), "u(x) = %s   \\r   u'(x) = %s", u_norm, up);
+    m_snprintf(s1, sizeof(s1), "u(x) = %s   \\r   u'(x) = %s", u_norm, up);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-    snprintf(s1, sizeof(s1), "f'(x) = (%s)e^{%s}", up, u_sup);
+    m_snprintf(s1, sizeof(s1), "f'(x) = (%s)e^{%s}", up, u_sup);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_AMBER);
 
     add_line(sr.p1, sr.c1, &sr.n1, "2eme etape : Signe de f'(x)", COL_CYAN);
-    snprintf(s1, sizeof(s1), "Comme e^{%s} > 0 (\\a x \\e \\R),", u_sup);
+    m_snprintf(s1, sizeof(s1), "Comme e^{%s} > 0 (\\a x \\e \\R),", u_sup);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-    snprintf(s1, sizeof(s1), "f'(x) est du meme signe que %s.", up);
+    m_snprintf(s1, sizeof(s1), "f'(x) est du meme signe que %s.", up);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
 
     if (is_zero(a)) {
       sr.vt.has_root = false;
       sr.vt.sign_left = sr.vt.sign_right = is_zero(b) ? 0 : (b > 0 ? 1 : -1);
-      snprintf(s1, sizeof(s1), "Ici %s %s 0 -> signe constant sur \\R.", up, b > 0 ? ">" : (b < 0 ? "<" : "="));
+      m_snprintf(s1, sizeof(s1), "Ici %s %s 0 -> signe constant sur \\R.", up, b > 0 ? ">" : (b < 0 ? "<" : "="));
       add_line(sr.p1, sr.c1, &sr.n1, s1, b > 0 ? COL_GREEN : COL_RED);
     } else {
       sr.vt.has_root = true;
@@ -1370,42 +1500,42 @@ static void solve_fam2(void) {
       fmt_num(sr.vt.y0_str, sizeof(sr.vt.y0_str), eval_fam2(x0, sr.params));
       sr.vt.sign_right = (a > 0) ? 1 : -1;
       sr.vt.sign_left = -sr.vt.sign_right;
-      snprintf(s1, sizeof(s1), "%s = 0 \\o x = %s", up, sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "%s = 0 \\o x = %s", up, sr.vt.x0_str);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_AMBER);
     }
 
     add_line(sr.p2, sr.c2, &sr.n2, "3eme etape : Variations de f", COL_CYAN);
     if (!sr.vt.has_root) {
-      snprintf(s1, sizeof(s1), "f est %s sur \\R.",
+      m_snprintf(s1, sizeof(s1), "f est %s sur \\R.",
                sr.vt.sign_left > 0 ? "strictement croissante" : (sr.vt.sign_left < 0 ? "strictement decroissante" : "constante"));
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_left > 0 ? COL_GREEN : COL_RED);
     } else {
-      snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]", sr.vt.sign_left > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]", sr.vt.sign_left > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_left > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[", sr.vt.sign_right > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[", sr.vt.sign_right > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_right > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "Extremum : f(%s) \\p %s", sr.vt.x0_str, sr.vt.y0_str);
+      m_snprintf(s1, sizeof(s1), "Extremum : f(%s) \\p %s", sr.vt.x0_str, sr.vt.y0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_AMBER);
     }
 
     add_line(sr.p2, sr.c2, &sr.n2, "Limites aux bornes :", COL_CYAN);
     if (!is_zero(a)) {
       if (a > 0) {
-        snprintf(sr.vt.lim_minus, 16, "+\\i"); snprintf(sr.vt.lim_plus, 16, "+\\i");
+        m_snprintf(sr.vt.lim_minus, 16, "+\\i"); m_snprintf(sr.vt.lim_plus, 16, "+\\i");
         add_line(sr.p2, sr.c2, &sr.n2, "u(x)\\r+\\i en \\m\\i donc lim f = +\\i", COL_TEXT);
       } else {
-        snprintf(sr.vt.lim_minus, 16, "0"); snprintf(sr.vt.lim_plus, 16, "0");
+        m_snprintf(sr.vt.lim_minus, 16, "0"); m_snprintf(sr.vt.lim_plus, 16, "0");
         sr.vt.has_asym_l = sr.vt.has_asym_r = true; sr.vt.asym_l = sr.vt.asym_r = 0;
         add_line(sr.p2, sr.c2, &sr.n2, "u(x)\\r-\\i en -\\i et +\\i donc lim f = 0", COL_TEXT);
         add_line(sr.p2, sr.c2, &sr.n2, "Asymptote horizontale y = 0.", COL_AMBER);
       }
     } else if (!is_zero(b)) {
       if (b > 0) {
-        snprintf(sr.vt.lim_minus, 16, "0"); snprintf(sr.vt.lim_plus, 16, "+\\i");
+        m_snprintf(sr.vt.lim_minus, 16, "0"); m_snprintf(sr.vt.lim_plus, 16, "+\\i");
         sr.vt.has_asym_l = true; sr.vt.asym_l = 0;
         add_line(sr.p2, sr.c2, &sr.n2, "En -\\i : lim = 0 (AH y=0) | En +\\i : +\\i", COL_TEXT);
       } else {
-        snprintf(sr.vt.lim_minus, 16, "+\\i"); snprintf(sr.vt.lim_plus, 16, "0");
+        m_snprintf(sr.vt.lim_minus, 16, "+\\i"); m_snprintf(sr.vt.lim_plus, 16, "0");
         sr.vt.has_asym_r = true; sr.vt.asym_r = 0;
         add_line(sr.p2, sr.c2, &sr.n2, "En -\\i : lim = +\\i | En +\\i : 0 (AH y=0)", COL_TEXT);
       }
@@ -1432,17 +1562,17 @@ static void solve_fam3(void) {
     double k = parse_num(f[2].val, 1), d = parse_num(f[3].val, 0), c = parse_num(f[4].val, 0);
 
     StudyResult sr;
-    memset(&sr, 0, sizeof(sr));
+    m_zero(&sr, sizeof(sr));
     sr.eval = eval_fam3;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = k; sr.params[3] = d; sr.params[4] = c;
 
     char u_s[24], exp_s[24], fac_s[28], s1[128], nb[20];
     fmt_linear(u_s, sizeof(u_s), a, b);
     fmt_linear(exp_s, sizeof(exp_s), k, d);
-    if (is_zero(c)) snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)e^{%s}", u_s, exp_s);
+    if (is_zero(c)) m_snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)e^{%s}", u_s, exp_s);
     else {
       fmt_num(nb, sizeof(nb), m_fabs(c));
-      snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)e^{%s} %s %s", u_s, exp_s, c < 0 ? "-" : "+", nb);
+      m_snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)e^{%s} %s %s", u_s, exp_s, c < 0 ? "-" : "+", nb);
     }
 
     double P = a * k;
@@ -1451,16 +1581,16 @@ static void solve_fam3(void) {
 
     add_line(sr.p1, sr.c1, &sr.n1, "1ere etape : Produit (u\\xv)' = u'v + uv'", COL_CYAN);
     fmt_num(nb, sizeof(nb), a);
-    snprintf(s1, sizeof(s1), "u(x) = %s  \\r  u'(x) = %s", u_s, nb);
+    m_snprintf(s1, sizeof(s1), "u(x) = %s  \\r  u'(x) = %s", u_s, nb);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
     fmt_a_ekx(nb, sizeof(nb), k, k, d);
-    snprintf(s1, sizeof(s1), "v(x) = e^{%s}  \\r  v'(x) = %s", exp_s, nb);
+    m_snprintf(s1, sizeof(s1), "v(x) = e^{%s}  \\r  v'(x) = %s", exp_s, nb);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-    snprintf(s1, sizeof(s1), "f'(x) = (%s)e^{%s}", fac_s, exp_s);
+    m_snprintf(s1, sizeof(s1), "f'(x) = (%s)e^{%s}", fac_s, exp_s);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_AMBER);
 
     add_line(sr.p1, sr.c1, &sr.n1, "2eme etape : Signe de f'(x)", COL_CYAN);
-    snprintf(s1, sizeof(s1), "e^{%s} > 0 \\a x \\e \\R \\r signe de (%s)", exp_s, fac_s);
+    m_snprintf(s1, sizeof(s1), "e^{%s} > 0 \\a x \\e \\R \\r signe de (%s)", exp_s, fac_s);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
 
     if (is_zero(P)) {
@@ -1474,20 +1604,20 @@ static void solve_fam3(void) {
       fmt_num(sr.vt.y0_str, sizeof(sr.vt.y0_str), eval_fam3(x0, sr.params));
       sr.vt.sign_right = (P > 0) ? 1 : -1;
       sr.vt.sign_left = -sr.vt.sign_right;
-      snprintf(s1, sizeof(s1), "%s = 0 \\o x = %s", fac_s, sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "%s = 0 \\o x = %s", fac_s, sr.vt.x0_str);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_GREEN);
     }
 
     add_line(sr.p2, sr.c2, &sr.n2, "3eme etape : Variations de f", COL_CYAN);
     if (!sr.vt.has_root) {
-      snprintf(s1, sizeof(s1), "f %s sur \\R.", sr.vt.sign_left > 0 ? "croissante" : "decroissante");
+      m_snprintf(s1, sizeof(s1), "f %s sur \\R.", sr.vt.sign_left > 0 ? "croissante" : "decroissante");
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_left > 0 ? COL_GREEN : COL_RED);
     } else {
-      snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]", sr.vt.sign_left > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s]", sr.vt.sign_left > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_left > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[", sr.vt.sign_right > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
+      m_snprintf(s1, sizeof(s1), "f %s sur [%s ; +\\i[", sr.vt.sign_right > 0 ? "croissante" : "decroissante", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, sr.vt.sign_right > 0 ? COL_GREEN : COL_RED);
-      snprintf(s1, sizeof(s1), "Extremum : f(%s) \\p %s", sr.vt.x0_str, sr.vt.y0_str);
+      m_snprintf(s1, sizeof(s1), "Extremum : f(%s) \\p %s", sr.vt.x0_str, sr.vt.y0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_AMBER);
     }
 
@@ -1498,17 +1628,17 @@ static void solve_fam3(void) {
       bool exp_to_0 = (pinf && k < 0) || (!pinf && k > 0);
       if (is_zero(k)) {
         bool p_pos = (pinf ? (a > 0) : (a < 0));
-        snprintf(dest, 16, p_pos ? "+\\i" : "-\\i");
+        m_snprintf(dest, 16, p_pos ? "+\\i" : "-\\i");
       } else if (exp_to_0) {
         fmt_num(dest, 16, c);
         if (pinf) { sr.vt.has_asym_r = true; sr.vt.asym_r = c; }
         else      { sr.vt.has_asym_l = true; sr.vt.asym_l = c; }
-        snprintf(s1, sizeof(s1), "En %s : lim = %s (croiss. comp., AH y=%s)", pinf ? "+\\i" : "-\\i", dest, dest);
+        m_snprintf(s1, sizeof(s1), "En %s : lim = %s (croiss. comp., AH y=%s)", pinf ? "+\\i" : "-\\i", dest, dest);
         add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
       } else {
         double sgn_u = is_zero(a) ? b : (pinf ? a : -a);
-        snprintf(dest, 16, sgn_u >= 0 ? "+\\i" : "-\\i");
-        snprintf(s1, sizeof(s1), "En %s : lim = %s (produit direct)", pinf ? "+\\i" : "-\\i", dest);
+        m_snprintf(dest, 16, sgn_u >= 0 ? "+\\i" : "-\\i");
+        m_snprintf(s1, sizeof(s1), "En %s : lim = %s (produit direct)", pinf ? "+\\i" : "-\\i", dest);
         add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
       }
     }
@@ -1528,7 +1658,7 @@ static void solve_fam4(void) {
     double a = parse_num(f[0].val, 1), b = parse_num(f[1].val, -2), c = parse_num(f[2].val, 1);
 
     StudyResult sr;
-    memset(&sr, 0, sizeof(sr));
+    m_zero(&sr, sizeof(sr));
     sr.eval = eval_fam4;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c;
 
@@ -1539,9 +1669,9 @@ static void solve_fam4(void) {
     double A = 2.0 * a;
     add_line(sr.p1, sr.c1, &sr.n1, "1ere etape : Derivee (e^{2x})' = 2e^{2x}", COL_CYAN);
     fmt_num(na, sizeof(na), A);
-    snprintf(s1, sizeof(s1), "f'(x) = %se^{2x} %s %se^{x}", na, b < 0 ? "-" : "+", nb);
+    m_snprintf(s1, sizeof(s1), "f'(x) = %se^{2x} %s %se^{x}", na, b < 0 ? "-" : "+", nb);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-    snprintf(s1, sizeof(s1), "f'(x) = e^{x}(%se^{x} %s %s)", na, b < 0 ? "-" : "+", nb);
+    m_snprintf(s1, sizeof(s1), "f'(x) = e^{x}(%se^{x} %s %s)", na, b < 0 ? "-" : "+", nb);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_AMBER);
 
     add_line(sr.p1, sr.c1, &sr.n1, "2eme etape : Signe de f'(x)", COL_CYAN);
@@ -1554,12 +1684,12 @@ static void solve_fam4(void) {
       sr.vt.x0 = x0;
       char rbuf[16];
       fmt_ratio(rbuf, sizeof(rbuf), -b, A);
-      if (is_zero(R - 1.0)) snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "0");
-      else snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "ln(%s)", rbuf);
+      if (is_zero(R - 1.0)) m_snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "0");
+      else m_snprintf(sr.vt.x0_str, sizeof(sr.vt.x0_str), "ln(%s)", rbuf);
       fmt_num(sr.vt.y0_str, sizeof(sr.vt.y0_str), eval_fam4(x0, sr.params));
       sr.vt.sign_right = (A > 0) ? 1 : -1;
       sr.vt.sign_left = -sr.vt.sign_right;
-      snprintf(s1, sizeof(s1), "%se^{x}%s%s=0 \\o e^{x}=%s \\o x=%s",
+      m_snprintf(s1, sizeof(s1), "%se^{x}%s%s=0 \\o e^{x}=%s \\o x=%s",
                na, b < 0 ? "-" : "+", nb, is_zero(R - 1.0) ? "1=e^{0}" : rbuf, sr.vt.x0_str);
       add_line(sr.p1, sr.c1, &sr.n1, s1, COL_GREEN);
     } else {
@@ -1570,29 +1700,29 @@ static void solve_fam4(void) {
 
     add_line(sr.p2, sr.c2, &sr.n2, "3eme etape : Variations & Factorisation", COL_CYAN);
     if (sr.vt.has_root) {
-      snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s], %s sur [%s ; +\\i[",
+      m_snprintf(s1, sizeof(s1), "f %s sur ]-\\i ; %s], %s sur [%s ; +\\i[",
                sr.vt.sign_left > 0 ? "crois." : "decrois.", sr.vt.x0_str,
                sr.vt.sign_right > 0 ? "crois." : "decrois.", sr.vt.x0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
-      snprintf(s1, sizeof(s1), "Extremum : f(%s) = %s", sr.vt.x0_str, sr.vt.y0_str);
+      m_snprintf(s1, sizeof(s1), "Extremum : f(%s) = %s", sr.vt.x0_str, sr.vt.y0_str);
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_AMBER);
     } else {
-      snprintf(s1, sizeof(s1), "f strict. %s sur \\R.", sr.vt.sign_left > 0 ? "croissante" : "decroissante");
+      m_snprintf(s1, sizeof(s1), "f strict. %s sur \\R.", sr.vt.sign_left > 0 ? "croissante" : "decroissante");
       add_line(sr.p2, sr.c2, &sr.n2, s1, COL_GREEN);
     }
 
     /* Limites */
     fmt_num(sr.vt.lim_minus, 16, c);
     sr.vt.has_asym_l = true; sr.vt.asym_l = c;
-    snprintf(sr.vt.lim_plus, 16, (a > 0 || (is_zero(a) && b > 0)) ? "+\\i" : "-\\i");
+    m_snprintf(sr.vt.lim_plus, 16, (a > 0 || (is_zero(a) && b > 0)) ? "+\\i" : "-\\i");
 
     add_line(sr.p2, sr.c2, &sr.n2, "Limites (factoriser e^{x} en +\\i) :", COL_CYAN);
-    snprintf(s1, sizeof(s1), "En -\\i : e^{2x}\\r0 et e^{x}\\r0 \\r lim = %s (AH)", sr.vt.lim_minus);
+    m_snprintf(s1, sizeof(s1), "En -\\i : e^{2x}\\r0 et e^{x}\\r0 \\r lim = %s (AH)", sr.vt.lim_minus);
     add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
     fmt_num(na, sizeof(na), a);
-    snprintf(s1, sizeof(s1), "f(x) = e^{x}(%se^{x} %s %s) %s %s", na, b < 0 ? "-" : "+", nb, c < 0 ? "-" : "+", nc);
+    m_snprintf(s1, sizeof(s1), "f(x) = e^{x}(%se^{x} %s %s) %s %s", na, b < 0 ? "-" : "+", nb, c < 0 ? "-" : "+", nc);
     add_line(sr.p2, sr.c2, &sr.n2, s1, COL_MUTED);
-    snprintf(s1, sizeof(s1), "En +\\i : lim f(x) = %s (produit)", sr.vt.lim_plus);
+    m_snprintf(s1, sizeof(s1), "En +\\i : lim f(x) = %s (produit)", sr.vt.lim_plus);
     add_line(sr.p2, sr.c2, &sr.n2, s1, COL_TEXT);
     show_study_pages(&sr);
   }
@@ -1613,7 +1743,7 @@ static void solve_fam5(void) {
     double c = parse_num(f[2].val, 1), d = parse_num(f[3].val, 4), k = parse_num(f[4].val, 1);
 
     StudyResult sr;
-    memset(&sr, 0, sizeof(sr));
+    m_zero(&sr, sizeof(sr));
     sr.eval = eval_fam5;
     sr.params[0] = a; sr.params[1] = b; sr.params[2] = c; sr.params[3] = d; sr.params[4] = k;
 
@@ -1622,46 +1752,46 @@ static void solve_fam5(void) {
     fmt_a_ekx(ek, sizeof(ek), 1, k, 0);
     fmt_a_ekx(fa, sizeof(fa), a, k, 0); fmt_num(fb, sizeof(fb), m_fabs(b));
     fmt_a_ekx(fc, sizeof(fc), c, k, 0); fmt_num(fd, sizeof(fd), m_fabs(d));
-    snprintf(num_s, sizeof(num_s), "%s%s%s", fa, b < 0 ? "-" : "+", fb);
-    snprintf(den_s, sizeof(den_s), "%s%s%s", fc, d < 0 ? "-" : "+", fd);
-    snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)/(%s)", num_s, den_s);
+    m_snprintf(num_s, sizeof(num_s), "%s%s%s", fa, b < 0 ? "-" : "+", fb);
+    m_snprintf(den_s, sizeof(den_s), "%s%s%s", fc, d < 0 ? "-" : "+", fd);
+    m_snprintf(sr.title, sizeof(sr.title), "f(x) = (%s)/(%s)", num_s, den_s);
 
     double det = k * (a * d - b * c);
     add_line(sr.p1, sr.c1, &sr.n1, "1ere etape : Quotient (u/v)' = (u'v-uv')/v^{2}", COL_CYAN);
     fmt_num(nb, sizeof(nb), det);
-    snprintf(s1, sizeof(s1), "Numerateur : k(ad-bc)%s = %s%s", ek, nb, ek);
+    m_snprintf(s1, sizeof(s1), "Numerateur : k(ad-bc)%s = %s%s", ek, nb, ek);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_TEXT);
-    snprintf(s1, sizeof(s1), "f'(x) = (%s%s) / (%s)^{2}", nb, ek, den_s);
+    m_snprintf(s1, sizeof(s1), "f'(x) = (%s%s) / (%s)^{2}", nb, ek, den_s);
     add_line(sr.p1, sr.c1, &sr.n1, s1, COL_AMBER);
 
     add_line(sr.p1, sr.c1, &sr.n1, "2eme etape : Signe de f'(x)", COL_CYAN);
     add_line(sr.p1, sr.c1, &sr.n1, "Denominateur (v)^{2} > 0 et e^{kx} > 0.", COL_TEXT);
     sr.vt.has_root = false;
     sr.vt.sign_left = sr.vt.sign_right = is_zero(det) ? 0 : (det > 0 ? 1 : -1);
-    snprintf(s1, sizeof(s1), "Donc f'(x) est du signe de %s (%s 0).", nb, det > 0 ? ">" : (det < 0 ? "<" : "="));
+    m_snprintf(s1, sizeof(s1), "Donc f'(x) est du signe de %s (%s 0).", nb, det > 0 ? ">" : (det < 0 ? "<" : "="));
     add_line(sr.p1, sr.c1, &sr.n1, s1, det > 0 ? COL_GREEN : COL_RED);
 
     add_line(sr.p2, sr.c2, &sr.n2, "3eme etape : Variations & Asymptotes", COL_CYAN);
-    snprintf(s1, sizeof(s1), "f est strict. %s.", det > 0 ? "croissante" : (det < 0 ? "decroissante" : "constante"));
+    m_snprintf(s1, sizeof(s1), "f est strict. %s.", det > 0 ? "croissante" : (det < 0 ? "decroissante" : "constante"));
     add_line(sr.p2, sr.c2, &sr.n2, s1, det > 0 ? COL_GREEN : COL_RED);
 
     /* Limites : quand e^{kx}->0 => b/d ; quand e^{kx}->+inf => a/c */
     char r_zero[16], r_inf[16];
-    if (!is_zero(d)) fmt_ratio(r_zero, sizeof(r_zero), b, d); else snprintf(r_zero, 16, "\\i");
-    if (!is_zero(c)) fmt_ratio(r_inf,  sizeof(r_inf),  a, c); else snprintf(r_inf,  16, "\\i");
+    if (!is_zero(d)) fmt_ratio(r_zero, sizeof(r_zero), b, d); else m_snprintf(r_zero, 16, "\\i");
+    if (!is_zero(c)) fmt_ratio(r_inf,  sizeof(r_inf),  a, c); else m_snprintf(r_inf,  16, "\\i");
 
     if (k > 0) {
-      snprintf(sr.vt.lim_minus, 16, "%s", r_zero);
-      snprintf(sr.vt.lim_plus,  16, "%s", r_inf);
+      m_snprintf(sr.vt.lim_minus, 16, "%s", r_zero);
+      m_snprintf(sr.vt.lim_plus,  16, "%s", r_inf);
       if (!is_zero(d)) { sr.vt.has_asym_l = true; sr.vt.asym_l = b / d; }
       if (!is_zero(c)) { sr.vt.has_asym_r = true; sr.vt.asym_r = a / c; }
     } else {
-      snprintf(sr.vt.lim_minus, 16, "%s", r_inf);
-      snprintf(sr.vt.lim_plus,  16, "%s", r_zero);
+      m_snprintf(sr.vt.lim_minus, 16, "%s", r_inf);
+      m_snprintf(sr.vt.lim_plus,  16, "%s", r_zero);
       if (!is_zero(c)) { sr.vt.has_asym_l = true; sr.vt.asym_l = a / c; }
       if (!is_zero(d)) { sr.vt.has_asym_r = true; sr.vt.asym_r = b / d; }
     }
-    snprintf(s1, sizeof(s1), "En -\\i : lim = %s   |   En +\\i : lim = %s", sr.vt.lim_minus, sr.vt.lim_plus);
+    m_snprintf(s1, sizeof(s1), "En -\\i : lim = %s   |   En +\\i : lim = %s", sr.vt.lim_minus, sr.vt.lim_plus);
     add_line(sr.p2, sr.c2, &sr.n2, s1, COL_AMBER);
     add_line(sr.p2, sr.c2, &sr.n2, "Astuce : diviser num et den par e^{kx}", COL_MUTED);
     add_line(sr.p2, sr.c2, &sr.n2, "pour lever la FI \\i/\\i !", COL_MUTED);
@@ -1768,7 +1898,7 @@ static void show_lim_result(const LimResult *lr) {
 
 static void add_r(LimResult *lr, const char *txt, eadk_color_t col) {
   if (lr->nredac >= 9) return;
-  snprintf(lr->redac[lr->nredac], 128, "%s", txt);
+  m_snprintf(lr->redac[lr->nredac], 128, "%s", txt);
   lr->rcol[lr->nredac] = col;
   lr->nredac++;
 }
@@ -1804,7 +1934,7 @@ static void run_module_limits(void) {
     if (key_p(p, eadk_key_down)) { sel = (sel + 1) % 6; redraw = true; }
     if (key_p(p, eadk_key_ok) || key_p(p, eadk_key_exe)) {
       LimResult lr;
-      memset(&lr, 0, sizeof(lr));
+      m_zero(&lr, sizeof(lr));
       char s[128], na[16], nb[16], nk[16];
 
       if (sel == 0) {
@@ -1813,23 +1943,23 @@ static void run_module_limits(void) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 0);
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
           char ea[28]; fmt_a_ekx(ea, sizeof(ea), a, k, 0);
-          snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s%s%s", ea, is_zero(b) ? "" : (b > 0 ? " + " : " "), is_zero(b) ? "" : nb);
+          m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s%s%s", ea, is_zero(b) ? "" : (b > 0 ? " + " : " "), is_zero(b) ? "" : nb);
           if (k > 0) {
-            snprintf(lr.res_m, 20, "%s", nb); snprintf(lr.tag_m, 28, "AH y = %s", nb);
-            snprintf(lr.res_p, 20, a >= 0 ? "+\\i" : "-\\i"); snprintf(lr.tag_p, 28, "Produit + Somme");
+            m_snprintf(lr.res_m, 20, "%s", nb); m_snprintf(lr.tag_m, 28, "AH y = %s", nb);
+            m_snprintf(lr.res_p, 20, a >= 0 ? "+\\i" : "-\\i"); m_snprintf(lr.tag_p, 28, "Produit + Somme");
             add_r(&lr, "Comme k > 0 :", COL_CYAN);
-            snprintf(s, sizeof(s), "En -\\i : lim e^{%sx} = 0, donc lim f = %s", nk, nb); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "-> Asymptote horizontale y = %s en -\\i.", nb); add_r(&lr, s, COL_AMBER);
-            snprintf(s, sizeof(s), "En +\\i : lim e^{%sx} = +\\i et %s %s 0,", nk, na, a > 0 ? ">" : "<"); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "donc lim f(x) = %s (par produit/somme).", lr.res_p); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "En -\\i : lim e^{%sx} = 0, donc lim f = %s", nk, nb); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "-> Asymptote horizontale y = %s en -\\i.", nb); add_r(&lr, s, COL_AMBER);
+            m_snprintf(s, sizeof(s), "En +\\i : lim e^{%sx} = +\\i et %s %s 0,", nk, na, a > 0 ? ">" : "<"); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "donc lim f(x) = %s (par produit/somme).", lr.res_p); add_r(&lr, s, COL_GREEN);
           } else {
-            snprintf(lr.res_m, 20, a >= 0 ? "+\\i" : "-\\i"); snprintf(lr.tag_m, 28, "k < 0 : PIEGE !");
-            snprintf(lr.res_p, 20, "%s", nb); snprintf(lr.tag_p, 28, "AH y = %s", nb);
+            m_snprintf(lr.res_m, 20, a >= 0 ? "+\\i" : "-\\i"); m_snprintf(lr.tag_m, 28, "k < 0 : PIEGE !");
+            m_snprintf(lr.res_p, 20, "%s", nb); m_snprintf(lr.tag_p, 28, "AH y = %s", nb);
             add_r(&lr, "Attention k < 0 (sens inverse !):", COL_RED);
-            snprintf(s, sizeof(s), "En -\\i : lim e^{%sx} = +\\i et %s %s 0,", nk, na, a > 0 ? ">" : "<"); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "donc lim f(x) = %s.", lr.res_m); add_r(&lr, s, COL_GREEN);
-            snprintf(s, sizeof(s), "En +\\i : lim e^{%sx} = 0, donc lim f = %s", nk, nb); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "-> Asymptote horizontale y = %s en +\\i.", nb); add_r(&lr, s, COL_AMBER);
+            m_snprintf(s, sizeof(s), "En -\\i : lim e^{%sx} = +\\i et %s %s 0,", nk, na, a > 0 ? ">" : "<"); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "donc lim f(x) = %s.", lr.res_m); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "En +\\i : lim e^{%sx} = 0, donc lim f = %s", nk, nb); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "-> Asymptote horizontale y = %s en +\\i.", nb); add_r(&lr, s, COL_AMBER);
           }
           show_lim_result(&lr);
         }
@@ -1840,23 +1970,23 @@ static void run_module_limits(void) {
           int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
           fmt_num(na, sizeof(na), a);
           char lin2[28]; fmt_linear(lin2, sizeof(lin2), b, c);
-          if (is_zero(b) && is_zero(c)) snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s\\x(e^{x}/x^{%d})", na, n);
-          else snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s(e^{x}/x^{%d}) %s%s", na, n, lin2[0] == '-' ? "" : "+ ", lin2);
+          if (is_zero(b) && is_zero(c)) m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s\\x(e^{x}/x^{%d})", na, n);
+          else m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s(e^{x}/x^{%d}) %s%s", na, n, lin2[0] == '-' ? "" : "+ ", lin2);
           /* En +inf : e^x / x^n -> +inf */
-          snprintf(lr.res_p, 20, a > 0 ? "+\\i" : "-\\i");
-          snprintf(lr.tag_p, 28, "Croiss. comparee");
+          m_snprintf(lr.res_p, 20, a > 0 ? "+\\i" : "-\\i");
+          m_snprintf(lr.tag_p, 28, "Croiss. comparee");
           /* En -inf : e^x -> 0, x^n -> +/-inf => e^x/x^n -> 0 */
-          if (is_zero(b)) { fmt_num(lr.res_m, 20, c); snprintf(lr.tag_m, 28, "AH y = %s", lr.res_m); }
-          else { snprintf(lr.res_m, 20, b > 0 ? "-\\i" : "+\\i"); snprintf(lr.tag_m, 28, "Somme directe"); }
+          if (is_zero(b)) { fmt_num(lr.res_m, 20, c); m_snprintf(lr.tag_m, 28, "AH y = %s", lr.res_m); }
+          else { m_snprintf(lr.res_m, 20, b > 0 ? "-\\i" : "+\\i"); m_snprintf(lr.tag_m, 28, "Somme directe"); }
           add_r(&lr, "En +\\i (Croissance comparee) :", COL_CYAN);
-          snprintf(s, sizeof(s), "Par croiss. comparee, lim (e^{x}/x^{%d}) = +\\i", n); add_r(&lr, s, COL_TEXT);
-          snprintf(s, sizeof(s), "Or %s %s 0, donc lim %s(e^{x}/x^{%d}) = %s.", na, a > 0 ? ">" : "<", na, n, lr.res_p); add_r(&lr, s, COL_GREEN);
+          m_snprintf(s, sizeof(s), "Par croiss. comparee, lim (e^{x}/x^{%d}) = +\\i", n); add_r(&lr, s, COL_TEXT);
+          m_snprintf(s, sizeof(s), "Or %s %s 0, donc lim %s(e^{x}/x^{%d}) = %s.", na, a > 0 ? ">" : "<", na, n, lr.res_p); add_r(&lr, s, COL_GREEN);
           if (!is_zero(b)) {
             add_r(&lr, "L'exponentielle l'emporte sur bx+c !", COL_AMBER);
           }
           add_r(&lr, "En -\\i :", COL_CYAN);
-          snprintf(s, sizeof(s), "e^{x}\\r0 et x^{%d}\\r%s donc e^{x}/x^{%d}\\r0.", n, (n % 2 == 0) ? "+\\i" : "-\\i", n); add_r(&lr, s, COL_TEXT);
-          snprintf(s, sizeof(s), "Donc en -\\i : lim f(x) = %s.", lr.res_m); add_r(&lr, s, COL_GREEN);
+          m_snprintf(s, sizeof(s), "e^{x}\\r0 et x^{%d}\\r%s donc e^{x}/x^{%d}\\r0.", n, (n % 2 == 0) ? "+\\i" : "-\\i", n); add_r(&lr, s, COL_TEXT);
+          m_snprintf(s, sizeof(s), "Donc en -\\i : lim f(x) = %s.", lr.res_m); add_r(&lr, s, COL_GREEN);
           show_lim_result(&lr);
         }
       } else if (sel == 2) {
@@ -1865,32 +1995,32 @@ static void run_module_limits(void) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[2].val, -1), b = parse_num(f[3].val, 0);
           int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
-          snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s\\xx^{%d}\\xe^{%sx} + %s", na, n, nk, nb);
+          m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s\\xx^{%d}\\xe^{%sx} + %s", na, n, nk, nb);
           if (k < 0) {
             /* En +inf : FI inf*0 -> reecrire x^n / e^{|k|x} -> 0 */
-            snprintf(lr.res_p, 20, "%s", nb); snprintf(lr.tag_p, 28, "Croiss. comp. (AH)");
+            m_snprintf(lr.res_p, 20, "%s", nb); m_snprintf(lr.tag_p, 28, "Croiss. comp. (AH)");
             /* En -inf : x^n -> +/-inf, e^{kx} -> +inf */
             bool pos_m = (n % 2 == 0) ? (a > 0) : (a < 0);
-            snprintf(lr.res_m, 20, pos_m ? "+\\i" : "-\\i"); snprintf(lr.tag_m, 28, "Produit direct");
+            m_snprintf(lr.res_m, 20, pos_m ? "+\\i" : "-\\i"); m_snprintf(lr.tag_m, 28, "Produit direct");
             add_r(&lr, "En +\\i (Type Ex 55 / 119a) :", COL_CYAN);
             char nmk[16]; fmt_num(nmk, sizeof(nmk), -k);
-            snprintf(s, sizeof(s), "On reecrit : x^{%d}e^{%sx} = x^{%d}/e^{%sx}", n, nk, n, is_zero(k + 1) ? "" : nmk);
+            m_snprintf(s, sizeof(s), "On reecrit : x^{%d}e^{%sx} = x^{%d}/e^{%sx}", n, nk, n, is_zero(k + 1) ? "" : nmk);
             add_r(&lr, s, COL_AMBER);
-            snprintf(s, sizeof(s), "Par croiss. comparee, lim(x^{%d}/e^{x}) = 0.", n); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "Donc lim f(x) = %s\\x0 + %s = %s.", na, nb, nb); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "Par croiss. comparee, lim(x^{%d}/e^{x}) = 0.", n); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "Donc lim f(x) = %s\\x0 + %s = %s.", na, nb, nb); add_r(&lr, s, COL_GREEN);
             add_r(&lr, "En -\\i (pas de FI !) :", COL_CYAN);
-            snprintf(s, sizeof(s), "x^{%d}\\r%s et e^{%sx}\\r+\\i \\r lim = %s", n, (n % 2 == 0) ? "+\\i" : "-\\i", nk, lr.res_m);
+            m_snprintf(s, sizeof(s), "x^{%d}\\r%s et e^{%sx}\\r+\\i \\r lim = %s", n, (n % 2 == 0) ? "+\\i" : "-\\i", nk, lr.res_m);
             add_r(&lr, s, COL_TEXT);
           } else {
             /* k > 0 : En +inf produit direct, en -inf croiss comparee -> 0 */
-            snprintf(lr.res_p, 20, a > 0 ? "+\\i" : "-\\i"); snprintf(lr.tag_p, 28, "Produit direct");
-            snprintf(lr.res_m, 20, "%s", nb); snprintf(lr.tag_m, 28, "Croiss. comp. (AH)");
+            m_snprintf(lr.res_p, 20, a > 0 ? "+\\i" : "-\\i"); m_snprintf(lr.tag_p, 28, "Produit direct");
+            m_snprintf(lr.res_m, 20, "%s", nb); m_snprintf(lr.tag_m, 28, "Croiss. comp. (AH)");
             add_r(&lr, "En +\\i (pas de FI !) :", COL_CYAN);
-            snprintf(s, sizeof(s), "lim x^{%d} = +\\i et lim e^{%sx} = +\\i", n, nk); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "Avec a = %s, par produit lim = %s.", na, lr.res_p); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "lim x^{%d} = +\\i et lim e^{%sx} = +\\i", n, nk); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "Avec a = %s, par produit lim = %s.", na, lr.res_p); add_r(&lr, s, COL_GREEN);
             add_r(&lr, "En -\\i (Croissance comparee) :", COL_CYAN);
-            snprintf(s, sizeof(s), "lim x^{%d}e^{%sx} = 0 (l'exp l'emporte)", n, nk); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "Donc lim f(x) = %s (AH y = %s).", nb, nb); add_r(&lr, s, COL_AMBER);
+            m_snprintf(s, sizeof(s), "lim x^{%d}e^{%sx} = 0 (l'exp l'emporte)", n, nk); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "Donc lim f(x) = %s (AH y = %s).", nb, nb); add_r(&lr, s, COL_AMBER);
           }
           show_lim_result(&lr);
         }
@@ -1902,8 +2032,8 @@ static void run_module_limits(void) {
           char ea4[28], nb4[16];
           fmt_a_ekx(ea4, sizeof(ea4), a, k, 0);
           fmt_num(na, sizeof(na), a); fmt_num(nk, sizeof(nk), k); fmt_num(nb4, sizeof(nb4), m_fabs(b));
-          if (n == 1) snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s %s %sx", ea4, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1) ? "" : nb4);
-          else snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s %s %sx^{%d}", ea4, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1) ? "" : nb4, n);
+          if (n == 1) m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s %s %sx", ea4, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1) ? "" : nb4);
+          else m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = %s %s %sx^{%d}", ea4, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1) ? "" : nb4, n);
           for (int side = 0; side < 2; side++) {
             bool pinf = (side == 1);
             char *dest = pinf ? lr.res_p : lr.res_m;
@@ -1911,20 +2041,20 @@ static void run_module_limits(void) {
             bool exp_inf = (pinf && k > 0) || (!pinf && k < 0);
             bool poly_pos = pinf ? (b > 0) : ((n % 2 == 0) ? (b > 0) : (b < 0));
             if (exp_inf) {
-              snprintf(dest, 20, a > 0 ? "+\\i" : "-\\i");
+              m_snprintf(dest, 20, a > 0 ? "+\\i" : "-\\i");
               bool is_fi = (!is_zero(b)) && ((a > 0 && !poly_pos) || (a < 0 && poly_pos));
-              snprintf(tag, 28, is_fi ? "FI \\i-\\i -> Croiss." : "Somme directe");
+              m_snprintf(tag, 28, is_fi ? "FI \\i-\\i -> Croiss." : "Somme directe");
             } else {
-              snprintf(dest, 20, poly_pos ? "+\\i" : "-\\i");
-              snprintf(tag, 28, "e^{kx}\\r0 + poly");
+              m_snprintf(dest, 20, poly_pos ? "+\\i" : "-\\i");
+              m_snprintf(tag, 28, "e^{kx}\\r0 + poly");
             }
           }
           add_r(&lr, "Regle d'or (Phrase exacte du prof) :", COL_CYAN);
           add_r(&lr, "\"La fonction exponentielle l'emporte", COL_AMBER);
-          snprintf(s, sizeof(s), "sur la fonction puissance x^{%d} en +\\i.\"", n); add_r(&lr, s, COL_AMBER);
+          m_snprintf(s, sizeof(s), "sur la fonction puissance x^{%d} en +\\i.\"", n); add_r(&lr, s, COL_AMBER);
           add_r(&lr, "Si FI (\\i - \\i), on peut aussi factoriser :", COL_MUTED);
-          snprintf(s, sizeof(s), "f(x) = x^{%d}(%s(e^{%sx}/x^{%d}) %s %s)", n, na, is_zero(k - 1) ? "" : nk, n, b < 0 ? "-" : "+", nb4); add_r(&lr, s, COL_TEXT);
-          snprintf(s, sizeof(s), "Resultat : en -\\i -> %s | en +\\i -> %s", lr.res_m, lr.res_p);
+          m_snprintf(s, sizeof(s), "f(x) = x^{%d}(%s(e^{%sx}/x^{%d}) %s %s)", n, na, is_zero(k - 1) ? "" : nk, n, b < 0 ? "-" : "+", nb4); add_r(&lr, s, COL_TEXT);
+          m_snprintf(s, sizeof(s), "Resultat : en -\\i -> %s | en +\\i -> %s", lr.res_m, lr.res_p);
           add_r(&lr, s, COL_GREEN);
           show_lim_result(&lr);
         }
@@ -1934,21 +2064,21 @@ static void run_module_limits(void) {
           double a = parse_num(f[0].val, -3), b = parse_num(f[1].val, 1), k = parse_num(f[2].val, 1);
           char lin[24]; fmt_linear(lin, sizeof(lin), a, b);
           fmt_num(nk, sizeof(nk), k);
-          snprintf(lr.expr, sizeof(lr.expr), "f(x) = (%s)\\xe^{%sx}", lin, nk);
+          m_snprintf(lr.expr, sizeof(lr.expr), "f(x) = (%s)\\xe^{%sx}", lin, nk);
           if (k > 0) {
-            snprintf(lr.res_m, 20, "0"); snprintf(lr.tag_m, 28, "Croiss. comp. (AH)");
-            snprintf(lr.res_p, 20, a >= 0 ? "+\\i" : "-\\i"); snprintf(lr.tag_p, 28, "Produit direct");
+            m_snprintf(lr.res_m, 20, "0"); m_snprintf(lr.tag_m, 28, "Croiss. comp. (AH)");
+            m_snprintf(lr.res_p, 20, a >= 0 ? "+\\i" : "-\\i"); m_snprintf(lr.tag_p, 28, "Produit direct");
             add_r(&lr, "En +\\i (Produit direct) :", COL_CYAN);
-            snprintf(s, sizeof(s), "lim (%s) = %s et lim e^{%sx} = +\\i", lin, a > 0 ? "+\\i" : "-\\i", nk); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "Par produit : lim f(x) = %s.", lr.res_p); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "lim (%s) = %s et lim e^{%sx} = +\\i", lin, a > 0 ? "+\\i" : "-\\i", nk); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "Par produit : lim f(x) = %s.", lr.res_p); add_r(&lr, s, COL_GREEN);
             add_r(&lr, "En -\\i (Croissance comparee) :", COL_CYAN);
             add_r(&lr, "lim x\\xe^{kx} = 0 et lim e^{kx} = 0", COL_TEXT);
             add_r(&lr, "Donc lim f(x) = 0 (AH y = 0).", COL_AMBER);
           } else {
-            snprintf(lr.res_m, 20, a >= 0 ? "-\\i" : "+\\i"); snprintf(lr.tag_m, 28, "Produit direct");
-            snprintf(lr.res_p, 20, "0"); snprintf(lr.tag_p, 28, "Croiss. comp. (AH)");
+            m_snprintf(lr.res_m, 20, a >= 0 ? "-\\i" : "+\\i"); m_snprintf(lr.tag_m, 28, "Produit direct");
+            m_snprintf(lr.res_p, 20, "0"); m_snprintf(lr.tag_p, 28, "Croiss. comp. (AH)");
             add_r(&lr, "En -\\i : produit direct -> ", COL_CYAN);
-            snprintf(s, sizeof(s), "lim (%s) = %s, e^{%sx}\\r+\\i \\r %s", lin, a > 0 ? "-\\i" : "+\\i", nk, lr.res_m);
+            m_snprintf(s, sizeof(s), "lim (%s) = %s, e^{%sx}\\r+\\i \\r %s", lin, a > 0 ? "-\\i" : "+\\i", nk, lr.res_m);
             add_r(&lr, s, COL_GREEN);
             add_r(&lr, "En +\\i : croissance comparee -> 0 (AH y=0)", COL_AMBER);
           }
@@ -1959,20 +2089,20 @@ static void run_module_limits(void) {
         if (run_form("LIM : a/(e^{kx}+b)", "h(x) = a / (e^{kx} + b)   (Ex 54)", f, 3, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 10);
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
-          snprintf(lr.expr, sizeof(lr.expr), "h(x) = %s / (e^{%sx} + %s)", na, nk, nb);
+          m_snprintf(lr.expr, sizeof(lr.expr), "h(x) = %s / (e^{%sx} + %s)", na, nk, nb);
           char q0[16]; fmt_ratio(q0, sizeof(q0), a, b);
           if (k > 0) {
-            snprintf(lr.res_m, 20, "%s", q0); snprintf(lr.tag_m, 28, "AH y = %s", q0);
-            snprintf(lr.res_p, 20, "0");      snprintf(lr.tag_p, 28, "AH y = 0");
+            m_snprintf(lr.res_m, 20, "%s", q0); m_snprintf(lr.tag_m, 28, "AH y = %s", q0);
+            m_snprintf(lr.res_p, 20, "0");      m_snprintf(lr.tag_p, 28, "AH y = 0");
             add_r(&lr, "En -\\i (Ex 54) :", COL_CYAN);
-            snprintf(s, sizeof(s), "1) lim e^{%sx} = 0  2) lim (e^{%sx}+%s) = %s", nk, nk, nb, nb); add_r(&lr, s, COL_TEXT);
-            snprintf(s, sizeof(s), "3) Par quotient : lim h(x) = %s/%s = %s.", na, nb, q0); add_r(&lr, s, COL_GREEN);
+            m_snprintf(s, sizeof(s), "1) lim e^{%sx} = 0  2) lim (e^{%sx}+%s) = %s", nk, nk, nb, nb); add_r(&lr, s, COL_TEXT);
+            m_snprintf(s, sizeof(s), "3) Par quotient : lim h(x) = %s/%s = %s.", na, nb, q0); add_r(&lr, s, COL_GREEN);
             add_r(&lr, "En +\\i :", COL_CYAN);
-            snprintf(s, sizeof(s), "e^{%sx}+%s \\r +\\i donc lim h(x) = 0 (AH y=0).", nk, nb); add_r(&lr, s, COL_AMBER);
+            m_snprintf(s, sizeof(s), "e^{%sx}+%s \\r +\\i donc lim h(x) = 0 (AH y=0).", nk, nb); add_r(&lr, s, COL_AMBER);
           } else {
-            snprintf(lr.res_m, 20, "0");      snprintf(lr.tag_m, 28, "AH y = 0");
-            snprintf(lr.res_p, 20, "%s", q0); snprintf(lr.tag_p, 28, "AH y = %s", q0);
-            snprintf(s, sizeof(s), "k < 0 : en -\\i -> 0 | en +\\i -> %s/%s = %s", na, nb, q0);
+            m_snprintf(lr.res_m, 20, "0");      m_snprintf(lr.tag_m, 28, "AH y = 0");
+            m_snprintf(lr.res_p, 20, "%s", q0); m_snprintf(lr.tag_p, 28, "AH y = %s", q0);
+            m_snprintf(s, sizeof(s), "k < 0 : en -\\i -> 0 | en +\\i -> %s/%s = %s", na, nb, q0);
             add_r(&lr, s, COL_GREEN);
           }
           show_lim_result(&lr);
@@ -2017,12 +2147,12 @@ static void run_module_simplify(void) {
     fmt_num(ps, sizeof(ps), p1);
 
     char num_init[96], den_init[48], num_mid[48], res_str[48];
-    if (is_zero(p1 - 1.0)) snprintf(num_init, sizeof(num_init), "e^{%s}\\xe^{%s}", e1, e2);
-    else snprintf(num_init, sizeof(num_init), "(e^{%s})^{%s}\\xe^{%s}", e1, ps, e2);
-    snprintf(den_init, sizeof(den_init), "e^{%s}", e3);
-    snprintf(num_mid,  sizeof(num_mid),  "e^{%s}", en);
-    if (is_zero(af) && is_zero(bf)) snprintf(res_str, sizeof(res_str), "e^{0} = 1");
-    else snprintf(res_str, sizeof(res_str), "e^{%s}", ef);
+    if (is_zero(p1 - 1.0)) m_snprintf(num_init, sizeof(num_init), "e^{%s}\\xe^{%s}", e1, e2);
+    else m_snprintf(num_init, sizeof(num_init), "(e^{%s})^{%s}\\xe^{%s}", e1, ps, e2);
+    m_snprintf(den_init, sizeof(den_init), "e^{%s}", e3);
+    m_snprintf(num_mid,  sizeof(num_mid),  "e^{%s}", en);
+    if (is_zero(af) && is_zero(bf)) m_snprintf(res_str, sizeof(res_str), "e^{0} = 1");
+    else m_snprintf(res_str, sizeof(res_str), "e^{%s}", ef);
 
     bool redraw = true;
     while (!g_quit_app) {
@@ -2048,16 +2178,16 @@ static void run_module_simplify(void) {
         int y = 98;
         char s1[128];
         if (!is_zero(p1 - 1.0)) {
-          snprintf(s1, sizeof(s1), "Puiss (e^{A})^{n}=e^{nA} : %s\\x(%s) = %s", ps, e1, e1p);
+          m_snprintf(s1, sizeof(s1), "Puiss (e^{A})^{n}=e^{nA} : %s\\x(%s) = %s", ps, e1, e1p);
           draw_math(14, y, s1, COL_AMBER, COL_CARD); y += 18;
         }
         draw_math(14, y, "Produit e^{A}\\xe^{B} = e^{A+B} :", COL_CYAN, COL_CARD); y += 16;
-        snprintf(s1, sizeof(s1), "   (%s) + (%s) = %s", e1p, e2, en);
+        m_snprintf(s1, sizeof(s1), "   (%s) + (%s) = %s", e1p, e2, en);
         draw_math(14, y, s1, COL_TEXT, COL_CARD); y += 18;
         draw_math(14, y, "Quotient e^{A}/e^{B} = e^{A-B} :", COL_CYAN, COL_CARD); y += 16;
-        snprintf(s1, sizeof(s1), "   (%s) - (%s) = %s", en, e3, ef);
+        m_snprintf(s1, sizeof(s1), "   (%s) - (%s) = %s", en, e3, ef);
         draw_math(14, y, s1, COL_TEXT, COL_CARD); y += 20;
-        snprintf(s1, sizeof(s1), "Resultat final : %s", res_str);
+        m_snprintf(s1, sizeof(s1), "Resultat final : %s", res_str);
         draw_math(14, y, s1, COL_GREEN, COL_CARD);
 
         draw_footer("[BACK] Nouveau calcul   [HOME] Quitter");
@@ -2096,7 +2226,7 @@ static void run_module_eq(void) {
         draw_math(12, 34, "Choisis le signe de ton equation/inequation :", COL_MUTED, COL_BG);
         draw_box(12, 56, SCR_W - 24, 34, COL_CARD, COL_CYAN);
         char prev[48];
-        snprintf(prev, sizeof(prev), "e^{ax+b}  %s  e^{cx+d}", ops[op]);
+        m_snprintf(prev, sizeof(prev), "e^{ax+b}  %s  e^{cx+d}", ops[op]);
         int pw = measure_math(prev);
         draw_math((SCR_W - pw) / 2, 66, prev, COL_AMBER, COL_CARD);
 
@@ -2124,7 +2254,7 @@ static void run_module_eq(void) {
     if (g_quit_app) return;
 
     char prev[48];
-    snprintf(prev, sizeof(prev), "Resoudre : e^{ax+b} %s e^{cx+d}", ops[op]);
+    m_snprintf(prev, sizeof(prev), "Resoudre : e^{ax+b} %s e^{cx+d}", ops[op]);
     if (!run_form("SAISIE EQUATION EXP", prev, f, 4, "RESOUDRE")) continue;
 
     double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0);
@@ -2142,18 +2272,18 @@ static void run_module_eq(void) {
         draw_header("RESOLUTION REDIGEE", "EQUIVALENCES");
         clear_body();
         int y = 32;
-        snprintf(s, sizeof(s), "e^{%s} %s e^{%s}", lhs, ops[op], rhs);
+        m_snprintf(s, sizeof(s), "e^{%s} %s e^{%s}", lhs, ops[op], rhs);
         draw_box(8, y - 3, SCR_W - 16, 22, COL_CARD, COL_VIOLET);
         draw_math(14, y, s, COL_AMBER, COL_CARD); y += 27;
 
         draw_math(10, y, "Car exp est strictement croissante sur \\R :", COL_CYAN, COL_BG); y += 17;
-        snprintf(s, sizeof(s), "\\o %s %s %s", lhs, ops[op], rhs);
+        m_snprintf(s, sizeof(s), "\\o %s %s %s", lhs, ops[op], rhs);
         draw_math(10, y, s, COL_TEXT, COL_BG); y += 17;
 
         char a_s[20], b_s[20];
         fmt_linear(a_s, sizeof(a_s), A, 0);
         fmt_num(b_s, sizeof(b_s), B);
-        snprintf(s, sizeof(s), "\\o %s %s %s", a_s, ops[op], b_s);
+        m_snprintf(s, sizeof(s), "\\o %s %s %s", a_s, ops[op], b_s);
         draw_math(10, y, s, COL_TEXT, COL_BG); y += 18;
 
         if (is_zero(A)) {
@@ -2163,7 +2293,7 @@ static void run_module_eq(void) {
           else if (op == 2) ok = (0 > B);
           else if (op == 3) ok = (0 <= B);
           else ok = (0 >= B);
-          snprintf(sol, sizeof(sol), ok ? "S = \\R (toujours vrai)" : "S = ensemble vide (impossible)");
+          m_snprintf(sol, sizeof(sol), ok ? "S = \\R (toujours vrai)" : "S = ensemble vide (impossible)");
           draw_math(10, y, sol, ok ? COL_GREEN : COL_RED, COL_BG);
         } else {
           fmt_ratio(x0s, sizeof(x0s), B, A);
@@ -2172,7 +2302,7 @@ static void run_module_eq(void) {
             draw_math(10, y, "Division par un negatif -> sens inverse !", COL_RED, COL_BG);
             y += 17;
           }
-          snprintf(s, sizeof(s), "\\o x %s %s", final_op, x0s);
+          m_snprintf(s, sizeof(s), "\\o x %s %s", final_op, x0s);
           draw_math(10, y, s, COL_AMBER, COL_BG); y += 22;
 
           int final_idx = op;
@@ -2180,11 +2310,11 @@ static void run_module_eq(void) {
             if (op == 1) final_idx = 2; else if (op == 2) final_idx = 1;
             else if (op == 3) final_idx = 4; else if (op == 4) final_idx = 3;
           }
-          if (final_idx == 0) snprintf(sol, sizeof(sol), "S = { %s }", x0s);
-          else if (final_idx == 1) snprintf(sol, sizeof(sol), "S = ]-\\i ; %s[", x0s);
-          else if (final_idx == 2) snprintf(sol, sizeof(sol), "S = ]%s ; +\\i[", x0s);
-          else if (final_idx == 3) snprintf(sol, sizeof(sol), "S = ]-\\i ; %s]", x0s);
-          else                     snprintf(sol, sizeof(sol), "S = [%s ; +\\i[", x0s);
+          if (final_idx == 0) m_snprintf(sol, sizeof(sol), "S = { %s }", x0s);
+          else if (final_idx == 1) m_snprintf(sol, sizeof(sol), "S = ]-\\i ; %s[", x0s);
+          else if (final_idx == 2) m_snprintf(sol, sizeof(sol), "S = ]%s ; +\\i[", x0s);
+          else if (final_idx == 3) m_snprintf(sol, sizeof(sol), "S = ]-\\i ; %s]", x0s);
+          else                     m_snprintf(sol, sizeof(sol), "S = [%s ; +\\i[", x0s);
 
           draw_box(8, y - 3, SCR_W - 16, 26, COL_GREEN_BG, COL_GREEN);
           draw_math(16, y + 2, sol, COL_GREEN, COL_GREEN_BG);
@@ -2379,15 +2509,15 @@ static void run_module_course(void) {
   bool redraw = true;
   while (!g_quit_app) {
     if (redraw) {
-      char badge[24]; snprintf(badge, sizeof(badge), "%d/10", idx + 1);
+      char badge[24]; m_snprintf(badge, sizeof(badge), "%d/10", idx + 1);
       draw_header(COURSE_CARDS[idx].title, badge);
       clear_body();
       int y = 32;
       for (int i = 0; i < COURSE_CARDS[idx].n; i++) {
         const char *l = COURSE_CARDS[idx].lines[i];
         eadk_color_t col = COL_TEXT;
-        if (strstr(l, "PIEGE") || strstr(l, "IMPOSSIBLE") || strstr(l, "NE JAMAIS")) col = COL_RED;
-        else if (strstr(l, "METHODE") || strstr(l, "etape") || strstr(l, "Phrase") || strstr(l, "Exemple")) col = COL_AMBER;
+        if (m_strstr(l, "PIEGE") || m_strstr(l, "IMPOSSIBLE") || m_strstr(l, "NE JAMAIS")) col = COL_RED;
+        else if (m_strstr(l, "METHODE") || m_strstr(l, "etape") || m_strstr(l, "Phrase") || m_strstr(l, "Exemple")) col = COL_AMBER;
         else if (l[0] == ' ' && l[2] == '*') col = COL_CYAN;
         draw_math(10, y, l, col, COL_BG);
         y += 19;
@@ -2618,19 +2748,19 @@ static void run_module_exos(void) {
   bool redraw = true;
   while (!g_quit_app) {
     if (redraw) {
-      char badge[24]; snprintf(badge, sizeof(badge), "%d/14", idx + 1);
+      char badge[24]; m_snprintf(badge, sizeof(badge), "%d/14", idx + 1);
       draw_header(EXO_CARDS[idx].title, badge);
       clear_body();
-      eadk_color_t tcol = (strcmp(EXO_CARDS[idx].tag, "PIEGE !") == 0) ? COL_RED : COL_CYAN;
-      eadk_color_t tbg  = (strcmp(EXO_CARDS[idx].tag, "PIEGE !") == 0) ? COL_RED_BG : COL_CYAN_BG;
+      eadk_color_t tcol = (m_strcmp(EXO_CARDS[idx].tag, "PIEGE !") == 0) ? COL_RED : COL_CYAN;
+      eadk_color_t tbg  = (m_strcmp(EXO_CARDS[idx].tag, "PIEGE !") == 0) ? COL_RED_BG : COL_CYAN_BG;
       draw_badge(10, 28, EXO_CARDS[idx].tag, tcol, tbg);
 
       int y = 48;
       for (int i = 0; i < EXO_CARDS[idx].n; i++) {
         const char *l = EXO_CARDS[idx].lines[i];
         eadk_color_t col = COL_TEXT;
-        if (strstr(l, "PIEGE")) col = COL_RED;
-        else if (strstr(l, "->") || strstr(l, "Reflexe")) col = COL_GREEN;
+        if (m_strstr(l, "PIEGE")) col = COL_RED;
+        else if (m_strstr(l, "->") || m_strstr(l, "Reflexe")) col = COL_GREEN;
         else if (l[0] == 'E' && l[1] == 'x') col = COL_AMBER;
         draw_math(10, y, l, col, COL_BG);
         y += 19;
@@ -2666,9 +2796,9 @@ static void shuffle_quiz(QuizQ *q) {
     int j = rnd_range(0, i);
     if (i != j) {
       char tmp[56];
-      memcpy(tmp, q->choices[i], 56);
-      memcpy(q->choices[i], q->choices[j], 56);
-      memcpy(q->choices[j], tmp, 56);
+      m_memcpy(tmp, q->choices[i], 56);
+      m_memcpy(q->choices[i], q->choices[j], 56);
+      m_memcpy(q->choices[j], tmp, 56);
       if (q->correct == i) q->correct = j;
       else if (q->correct == j) q->correct = i;
     }
@@ -2687,32 +2817,32 @@ static void gen_quiz_question(QuizQ *q) {
     int w1 = a + b + c;
     int w2 = a * b - c; if (w2 == res || w2 == w1) w2 = res + 2;
     int w3 = a - b - c; if (w3 == res || w3 == w1 || w3 == w2) w3 = res - 3;
-    snprintf(q->question, 96, "Simplifier : (e^{%dx}\\xe^{%dx}) / e^{%dx}", a, b, c);
-    snprintf(q->choices[0], 56, res == 0 ? "1" : "e^{%dx}", res);
-    snprintf(q->choices[1], 56, "e^{%dx}", w1);
-    snprintf(q->choices[2], 56, "e^{%dx}", w2);
-    snprintf(q->choices[3], 56, "e^{%dx}", w3);
-    snprintf(q->explain, 96, "(%d)+(%d)-(%d) = %d  (attention a -(-c)!)", a, b, c, res);
+    m_snprintf(q->question, 96, "Simplifier : (e^{%dx}\\xe^{%dx}) / e^{%dx}", a, b, c);
+    m_snprintf(q->choices[0], 56, res == 0 ? "1" : "e^{%dx}", res);
+    m_snprintf(q->choices[1], 56, "e^{%dx}", w1);
+    m_snprintf(q->choices[2], 56, "e^{%dx}", w2);
+    m_snprintf(q->choices[3], 56, "e^{%dx}", w3);
+    m_snprintf(q->explain, 96, "(%d)+(%d)-(%d) = %d  (attention a -(-c)!)", a, b, c, res);
   } else if (kind == 1) {
     /* Derivee de e^{kx+d} ou e^{ax^2} */
     int sub = rnd_range(0, 1);
     if (sub == 0) {
       int k = rnd_range(-7, 7); if (k == 0 || k == 1) k = -4;
       int d = rnd_range(-5, 5); if (d == 0) d = 3;
-      snprintf(q->question, 96, "Derivee de f(x) = e^{%dx%+d} ?", k, d);
-      snprintf(q->choices[0], 56, "%de^{%dx%+d}", k, k, d);
-      snprintf(q->choices[1], 56, "e^{%dx%+d}", k - 1, d);
-      snprintf(q->choices[2], 56, "%de^{%dx%+d}", -k, k, d);
-      snprintf(q->choices[3], 56, "%de^{%dx}", k, k);
-      snprintf(q->explain, 96, "(e^{u})' = u'e^{u} avec u'=%d (exposant intact!)", k);
+      m_snprintf(q->question, 96, "Derivee de f(x) = e^{%dx%+d} ?", k, d);
+      m_snprintf(q->choices[0], 56, "%de^{%dx%+d}", k, k, d);
+      m_snprintf(q->choices[1], 56, "e^{%dx%+d}", k - 1, d);
+      m_snprintf(q->choices[2], 56, "%de^{%dx%+d}", -k, k, d);
+      m_snprintf(q->choices[3], 56, "%de^{%dx}", k, k);
+      m_snprintf(q->explain, 96, "(e^{u})' = u'e^{u} avec u'=%d (exposant intact!)", k);
     } else {
       int a = rnd_range(2, 6);
-      snprintf(q->question, 96, "Derivee de f(x) = e^{%dx2} ?", a);
-      snprintf(q->choices[0], 56, "%dxe^{%dx2}", 2 * a, a);
-      snprintf(q->choices[1], 56, "%de^{%dx2}", a, a);
-      snprintf(q->choices[2], 56, "e^{%dx}", 2 * a);
-      snprintf(q->choices[3], 56, "%dxe^{%dx}", 2 * a, a);
-      snprintf(q->explain, 96, "u(x)=%dx^{2} \\r u'(x)=%dx donc %dxe^{%dx2}", a, 2 * a, 2 * a, a);
+      m_snprintf(q->question, 96, "Derivee de f(x) = e^{%dx2} ?", a);
+      m_snprintf(q->choices[0], 56, "%dxe^{%dx2}", 2 * a, a);
+      m_snprintf(q->choices[1], 56, "%de^{%dx2}", a, a);
+      m_snprintf(q->choices[2], 56, "e^{%dx}", 2 * a);
+      m_snprintf(q->choices[3], 56, "%dxe^{%dx}", 2 * a, a);
+      m_snprintf(q->explain, 96, "u(x)=%dx^{2} \\r u'(x)=%dx donc %dxe^{%dx2}", a, 2 * a, 2 * a, a);
     }
   } else if (kind == 2) {
     /* Limite piegeuse */
@@ -2721,49 +2851,49 @@ static void gen_quiz_question(QuizQ *q) {
       int a = rnd_range(-9, -2);
       int k = rnd_range(-5, -1);
       int pinf = rnd_range(0, 1);
-      snprintf(q->question, 96, "lim (x\\r%s) de (%d\\xe^{%dx}) ?", pinf ? "+\\i" : "-\\i", a, k);
-      snprintf(q->choices[0], 56, pinf ? "0" : "-\\i");
-      snprintf(q->choices[1], 56, pinf ? "-\\i" : "0");
-      snprintf(q->choices[2], 56, "+\\i");
-      snprintf(q->choices[3], 56, "%d", a);
-      snprintf(q->explain, 96, "k=%d < 0 : en -\\i e^{kx}\\r+\\i ; en +\\i \\r0 !", k);
+      m_snprintf(q->question, 96, "lim (x\\r%s) de (%d\\xe^{%dx}) ?", pinf ? "+\\i" : "-\\i", a, k);
+      m_snprintf(q->choices[0], 56, pinf ? "0" : "-\\i");
+      m_snprintf(q->choices[1], 56, pinf ? "-\\i" : "0");
+      m_snprintf(q->choices[2], 56, "+\\i");
+      m_snprintf(q->choices[3], 56, "%d", a);
+      m_snprintf(q->explain, 96, "k=%d < 0 : en -\\i e^{kx}\\r+\\i ; en +\\i \\r0 !", k);
     } else if (sub == 1) {
       int n = rnd_range(3, 12);
       int a = rnd_range(-5, -2);
-      snprintf(q->question, 96, "lim (x\\r+\\i) de (%d\\xx^{%d}\\xe^{-x}) ?", a, n);
-      snprintf(q->choices[0], 56, "0");
-      snprintf(q->choices[1], 56, "-\\i");
-      snprintf(q->choices[2], 56, "+\\i");
-      snprintf(q->choices[3], 56, "%d", a);
-      snprintf(q->explain, 96, "Reecrire %d\\x(x^{%d}/e^{x}) -> 0 par croiss. comp.", a, n);
+      m_snprintf(q->question, 96, "lim (x\\r+\\i) de (%d\\xx^{%d}\\xe^{-x}) ?", a, n);
+      m_snprintf(q->choices[0], 56, "0");
+      m_snprintf(q->choices[1], 56, "-\\i");
+      m_snprintf(q->choices[2], 56, "+\\i");
+      m_snprintf(q->choices[3], 56, "%d", a);
+      m_snprintf(q->explain, 96, "Reecrire %d\\x(x^{%d}/e^{x}) -> 0 par croiss. comp.", a, n);
     } else {
       int n = rnd_range(2, 8);
       int a = rnd_range(-6, -2);
-      snprintf(q->question, 96, "lim (x\\r+\\i) de (%d\\xe^{x} / x^{%d}) ?", a, n);
-      snprintf(q->choices[0], 56, "-\\i");
-      snprintf(q->choices[1], 56, "+\\i");
-      snprintf(q->choices[2], 56, "0");
-      snprintf(q->choices[3], 56, "%d", a);
-      snprintf(q->explain, 96, "e^{x}/x^{%d}\\r+\\i (croiss. comp.) et %d<0 \\r -\\i", n, a);
+      m_snprintf(q->question, 96, "lim (x\\r+\\i) de (%d\\xe^{x} / x^{%d}) ?", a, n);
+      m_snprintf(q->choices[0], 56, "-\\i");
+      m_snprintf(q->choices[1], 56, "+\\i");
+      m_snprintf(q->choices[2], 56, "0");
+      m_snprintf(q->choices[3], 56, "%d", a);
+      m_snprintf(q->explain, 96, "e^{x}/x^{%d}\\r+\\i (croiss. comp.) et %d<0 \\r -\\i", n, a);
     }
   } else {
     /* Signe / Variations */
     int c = rnd_range(-1, 6);
     if (c == 0) c = -1;
     if (c > 0) {
-      snprintf(q->question, 96, "Sens de variation de f(x) = e^{x} + %dx ?", c);
-      snprintf(q->choices[0], 56, "Strict. croissante sur \\R");
-      snprintf(q->choices[1], 56, "Decrois ]-\\i;0], crois [0;+\\i[");
-      snprintf(q->choices[2], 56, "Strict. decroissante sur \\R");
-      snprintf(q->choices[3], 56, "Crois ]-\\i;-%d], decr [-%d;+\\i[", c, c);
-      snprintf(q->explain, 96, "Methode 1 : f'(x)=e^{x}+%d > %d > 0 \\a x\\e\\R", c, c);
+      m_snprintf(q->question, 96, "Sens de variation de f(x) = e^{x} + %dx ?", c);
+      m_snprintf(q->choices[0], 56, "Strict. croissante sur \\R");
+      m_snprintf(q->choices[1], 56, "Decrois ]-\\i;0], crois [0;+\\i[");
+      m_snprintf(q->choices[2], 56, "Strict. decroissante sur \\R");
+      m_snprintf(q->choices[3], 56, "Crois ]-\\i;-%d], decr [-%d;+\\i[", c, c);
+      m_snprintf(q->explain, 96, "Methode 1 : f'(x)=e^{x}+%d > %d > 0 \\a x\\e\\R", c, c);
     } else {
-      snprintf(q->question, 96, "Sens de variation de f(x) = e^{x} - x ?");
-      snprintf(q->choices[0], 56, "Decr ]-\\i;0], crois [0;+\\i[");
-      snprintf(q->choices[1], 56, "Strict. croissante sur \\R");
-      snprintf(q->choices[2], 56, "Crois ]-\\i;0], decr [0;+\\i[");
-      snprintf(q->choices[3], 56, "Strict. decroissante sur \\R");
-      snprintf(q->explain, 96, "Methode 2 : f'(x)=e^{x}-1 > 0 \\o x > 0");
+      m_snprintf(q->question, 96, "Sens de variation de f(x) = e^{x} - x ?");
+      m_snprintf(q->choices[0], 56, "Decr ]-\\i;0], crois [0;+\\i[");
+      m_snprintf(q->choices[1], 56, "Strict. croissante sur \\R");
+      m_snprintf(q->choices[2], 56, "Crois ]-\\i;0], decr [0;+\\i[");
+      m_snprintf(q->choices[3], 56, "Strict. decroissante sur \\R");
+      m_snprintf(q->explain, 96, "Methode 2 : f'(x)=e^{x}-1 > 0 \\o x > 0");
     }
   }
   shuffle_quiz(q);
@@ -2780,7 +2910,7 @@ static void run_module_quiz(void) {
   while (!g_quit_app) {
     if (redraw) {
       char badge[24];
-      snprintf(badge, sizeof(badge), "%d/%d | S:%d", score, total, streak);
+      m_snprintf(badge, sizeof(badge), "%d/%d | S:%d", score, total, streak);
       draw_header("ENTRAINEMENT DS INFINI", badge);
       clear_body();
 
@@ -2798,7 +2928,7 @@ static void run_module_quiz(void) {
         }
         draw_box(8, y, SCR_W - 16, 25, bg, br);
         char line[64];
-        snprintf(line, sizeof(line), "%c) %s", 'A' + i, q.choices[i]);
+        m_snprintf(line, sizeof(line), "%c) %s", 'A' + i, q.choices[i]);
         draw_math(16, y + 5, line, fg, bg);
       }
 
