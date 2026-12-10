@@ -1,6 +1,6 @@
 /*
  * ============================================================================
- *  EXP MASTER v5 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
+ *  EXP MASTER v6 - Maths Specialite Tle STI2D - Chapitre 2 : Exponentielle e^x
  *  Application native C (EADK) pour NumWorks N0120
  *  - Moteur de rendu mathematique custom (exposants, fractions, limites,
  *    symboles infini/fleches/quantificateurs, tableaux de variations, courbes)
@@ -932,10 +932,7 @@ static bool run_form_ex(const char *title, const char *formula_preview,
   return false;
 }
 
-static bool run_form(const char *title, const char *formula_preview,
-                     NumField *fields, int nfields, const char *btn_label) {
-  return run_form_ex(title, formula_preview, 0, fields, nfields, btn_label);
-}
+
 
 /* ============================================================================
  * 6. DESSINATEUR DE TABLEAU DE VARIATIONS & TRACEUR DE COURBE EN TEMPS REEL
@@ -1306,6 +1303,86 @@ static void prev_simp(const NumField *f, char *out, int ml) {
   else m_snprintf(out, (size_t)ml, "Apercu: (%s)/e^{%s}", num, e3);
 }
 
+static void prev_lim1(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 0);
+  char ea[28], nb[20];
+  fmt_a_ekx(ea, sizeof(ea), a, k, 0);
+  if (is_zero(b)) m_snprintf(out, (size_t)ml, "f(x) = %s", ea);
+  else {
+    fmt_num(nb, sizeof(nb), m_fabs(b));
+    m_snprintf(out, (size_t)ml, "f(x) = %s %s %s", ea, b < 0 ? "-" : "+", nb);
+  }
+}
+
+static void prev_lim2(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, 1), b = parse_num(f[2].val, 0), c = parse_num(f[3].val, 0);
+  int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
+  char na[20], lin[28];
+  fmt_num(na, sizeof(na), a);
+  fmt_linear(lin, sizeof(lin), b, c);
+  if (is_zero(b) && is_zero(c)) m_snprintf(out, (size_t)ml, "f(x) = %s(e^{x}/x^{%d})", na, n);
+  else m_snprintf(out, (size_t)ml, "f(x) = %s(e^{x}/x^{%d}) %s%s", na, n, lin[0] == '-' ? "" : "+ ", lin);
+}
+
+static void prev_lim3(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, 1), k = parse_num(f[2].val, -1), b = parse_num(f[3].val, 0);
+  int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
+  char ek[24], na[20], nb[20], xn[16];
+  fmt_a_ekx(ek, sizeof(ek), 1.0, k, 0);
+  if (is_zero(a - 1.0)) na[0] = '\0';
+  else if (is_zero(a + 1.0)) m_snprintf(na, sizeof(na), "-");
+  else fmt_num(na, sizeof(na), a);
+  if (n == 1) m_snprintf(xn, sizeof(xn), "x");
+  else m_snprintf(xn, sizeof(xn), "x^{%d}", n);
+  if (is_zero(b)) m_snprintf(out, (size_t)ml, "f(x) = %s%s%s", na, xn, ek);
+  else {
+    fmt_num(nb, sizeof(nb), m_fabs(b));
+    m_snprintf(out, (size_t)ml, "f(x) = %s%s%s %s %s", na, xn, ek, b < 0 ? "-" : "+", nb);
+  }
+}
+
+static void prev_lim4(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, -1);
+  int n = (int)parse_num(f[3].val, 1); if (n < 1) n = 1;
+  char ea[28], nb[20];
+  fmt_a_ekx(ea, sizeof(ea), a, k, 0);
+  fmt_num(nb, sizeof(nb), m_fabs(b));
+  if (is_zero(b)) m_snprintf(out, (size_t)ml, "f(x) = %s", ea);
+  else if (n == 1) m_snprintf(out, (size_t)ml, "f(x) = %s %s %sx", ea, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1.0) ? "" : nb);
+  else m_snprintf(out, (size_t)ml, "f(x) = %s %s %sx^{%d}", ea, b < 0 ? "-" : "+", is_zero(m_fabs(b) - 1.0) ? "" : nb, n);
+}
+
+static void prev_lim5(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, -3), b = parse_num(f[1].val, 1), k = parse_num(f[2].val, 1);
+  char lin[24], ek[24];
+  fmt_linear(lin, sizeof(lin), a, b);
+  fmt_a_ekx(ek, sizeof(ek), 1.0, k, 0);
+  m_snprintf(out, (size_t)ml, "f(x) = (%s)%s", lin, ek);
+}
+
+static void prev_lim6(const NumField *f, char *out, int ml) {
+  double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 10);
+  char na[20], ek[24], nb[20];
+  fmt_num(na, sizeof(na), a);
+  fmt_a_ekx(ek, sizeof(ek), 1.0, k, 0);
+  if (is_zero(b)) m_snprintf(out, (size_t)ml, "h(x) = %s / %s", na, ek);
+  else {
+    fmt_num(nb, sizeof(nb), m_fabs(b));
+    m_snprintf(out, (size_t)ml, "h(x) = %s / (%s %s %s)", na, ek, b < 0 ? "-" : "+", nb);
+  }
+}
+
+static void prev_eq(int op, const NumField *f, char *out, int ml) {
+  static const char p_ops[5][4] = { "=", "<", ">", "\\l", "\\g" };
+  if (op < 0 || op > 4) op = 0;
+  double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0);
+  double c = parse_num(f[2].val, 0), d = parse_num(f[3].val, 0);
+  char lhs[24], rhs[24];
+  fmt_linear(lhs, sizeof(lhs), a, b);
+  fmt_linear(rhs, sizeof(rhs), c, d);
+  m_snprintf(out, (size_t)ml, "e^{%s} %s e^{%s}", lhs, p_ops[op], rhs);
+}
+
 static void render_preview_by_id(int prev_id, const NumField *fields, char *out, int maxlen) {
   if (prev_id == 1) prev_fam1(fields, out, maxlen);
   else if (prev_id == 2) prev_fam2(fields, out, maxlen);
@@ -1313,6 +1390,13 @@ static void render_preview_by_id(int prev_id, const NumField *fields, char *out,
   else if (prev_id == 4) prev_fam4(fields, out, maxlen);
   else if (prev_id == 5) prev_fam5(fields, out, maxlen);
   else if (prev_id == 6) prev_simp(fields, out, maxlen);
+  else if (prev_id == 7) prev_lim1(fields, out, maxlen);
+  else if (prev_id == 8) prev_lim2(fields, out, maxlen);
+  else if (prev_id == 9) prev_lim3(fields, out, maxlen);
+  else if (prev_id == 10) prev_lim4(fields, out, maxlen);
+  else if (prev_id == 11) prev_lim5(fields, out, maxlen);
+  else if (prev_id == 12) prev_lim6(fields, out, maxlen);
+  else if (prev_id >= 13 && prev_id <= 17) prev_eq(prev_id - 13, fields, out, maxlen);
   else out[0] = '\0';
 }
 
@@ -1961,7 +2045,7 @@ static void run_module_limits(void) {
 
       if (sel == 0) {
         NumField f[3] = { {"a (coeff devant exp)", "-10", -10}, {"k (dans e^{kx})", "-2", -2}, {"b (+ constante)", "0", 0} };
-        if (run_form("LIM : a e^{kx} + b", "f(x) = a\\xe^{kx} + b", f, 3, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : a e^{kx} + b", "", 7, f, 3, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 0);
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
           char ea[28]; fmt_a_ekx(ea, sizeof(ea), a, k, 0);
@@ -1987,7 +2071,7 @@ static void run_module_limits(void) {
         }
       } else if (sel == 1) {
         NumField f[4] = { {"a (devant e^{x}/x^{n})", "-3", -3}, {"n (puissance x^{n})", "3", 3}, {"b (devant x)", "0", 0}, {"c (+ constante)", "0", 0} };
-        if (run_form("LIM : a(e^{x}/x^{n})+bx+c", "f(x) = a\\x(e^{x}/x^{n}) + bx + c", f, 4, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : a(e^{x}/x^{n})+bx+c", "", 8, f, 4, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), b = parse_num(f[2].val, 0), c = parse_num(f[3].val, 0);
           int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
           fmt_num(na, sizeof(na), a);
@@ -2013,7 +2097,7 @@ static void run_module_limits(void) {
         }
       } else if (sel == 2) {
         NumField f[4] = { {"a (coeff)", "-1", -1}, {"n (puiss x^{n})", "6", 6}, {"k (dans e^{kx})", "-1", -1}, {"b (+ constante)", "0", 0} };
-        if (run_form("LIM : a x^{n} e^{kx} + b", "f(x) = a\\xx^{n}\\xe^{kx} + b", f, 4, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : a x^{n} e^{kx} + b", "", 9, f, 4, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[2].val, -1), b = parse_num(f[3].val, 0);
           int n = (int)parse_num(f[1].val, 1); if (n < 1) n = 1;
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
@@ -2048,7 +2132,7 @@ static void run_module_limits(void) {
         }
       } else if (sel == 3) {
         NumField f[4] = { {"a (devant e^{kx})", "1", 1}, {"k (dans e^{kx})", "1", 1}, {"b (devant x^{n})", "-1", -1}, {"n (puiss x^{n})", "1", 1} };
-        if (run_form("LIM : ae^{kx} + bx^{n}", "f(x) = a\\xe^{kx} + b\\xx^{n}", f, 4, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : ae^{kx} + bx^{n}", "", 10, f, 4, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, -1);
           int n = (int)parse_num(f[3].val, 1); if (n < 1) n = 1;
           char ea4[28], nb4[16];
@@ -2082,7 +2166,7 @@ static void run_module_limits(void) {
         }
       } else if (sel == 4) {
         NumField f[3] = { {"a (dans ax+b)", "-3", -3}, {"b (dans ax+b)", "1", 1}, {"k (dans e^{kx})", "1", 1} };
-        if (run_form("LIM : (ax+b)e^{kx}", "f(x) = (ax + b)\\xe^{kx}  (Ex 108a)", f, 3, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : (ax+b)e^{kx}", "", 11, f, 3, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, -3), b = parse_num(f[1].val, 1), k = parse_num(f[2].val, 1);
           char lin[24]; fmt_linear(lin, sizeof(lin), a, b);
           fmt_num(nk, sizeof(nk), k);
@@ -2108,7 +2192,7 @@ static void run_module_limits(void) {
         }
       } else {
         NumField f[3] = { {"a (numerateur)", "1", 1}, {"k (dans e^{kx})", "1", 1}, {"b (+ constante den)", "10", 10} };
-        if (run_form("LIM : a/(e^{kx}+b)", "h(x) = a / (e^{kx} + b)   (Ex 54)", f, 3, "CALCULER LIMITES")) {
+        if (run_form_ex("LIM : a/(e^{kx}+b)", "", 12, f, 3, "CALCULER LIMITES")) {
           double a = parse_num(f[0].val, 1), k = parse_num(f[1].val, 1), b = parse_num(f[2].val, 10);
           fmt_num(na, sizeof(na), a); fmt_num(nb, sizeof(nb), b); fmt_num(nk, sizeof(nk), k);
           m_snprintf(lr.expr, sizeof(lr.expr), "h(x) = %s / (e^{%sx} + %s)", na, nk, nb);
@@ -2275,9 +2359,7 @@ static void run_module_eq(void) {
     }
     if (g_quit_app) return;
 
-    char prev[48];
-    m_snprintf(prev, sizeof(prev), "Resoudre : e^{ax+b} %s e^{cx+d}", ops[op]);
-    if (!run_form("SAISIE EQUATION EXP", prev, f, 4, "RESOUDRE")) continue;
+    if (!run_form_ex("SAISIE EQUATION EXP", "", 13 + op, f, 4, "RESOUDRE")) continue;
 
     double a = parse_num(f[0].val, 0), b = parse_num(f[1].val, 0);
     double c = parse_num(f[2].val, 0), d = parse_num(f[3].val, 0);

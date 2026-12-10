@@ -1,4 +1,4 @@
-# EXP MASTER v2 - Maths Specialite Tle (Chapitre 2 : Exponentielle e^x)
+# EXP MASTER v6 - Maths Specialite Tle (Chapitre 2 : Exponentielle e^x)
 
 Application native C (EADK) pour NumWorks N0120.
 
